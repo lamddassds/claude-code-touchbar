@@ -1,107 +1,76 @@
-# Touchbar Claude
+# Claude Code Touch Bar
 
-A little Claude guy on your MacBook Touch Bar that shows what Claude Code is doing!
+**Clawd lives on your MacBook Pro Touch Bar and shows what Claude Code is doing:** thinking, needs you, done.
+Plus music, brightness and volume controls in the same calm pixel style.
 
-<img width="900" alt="image" src="https://github.com/user-attachments/assets/f6561446-86c8-4908-834e-499452944474" />
+<p align="center">
+  <img src="docs/demo.gif" alt="Claude Code status on the MacBook Pro Touch Bar: Clawd goes from Ready to working, Needs you and Done, with Spotify, brightness and volume controls on the right" width="100%">
+</p>
 
-<br>
+<p align="center">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-Touch%20Bar-black?logo=apple">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-native-F05138?logo=swift&logoColor=white">
+  <img alt="No network" src="https://img.shields.io/badge/network-none-2ea44f">
+  <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
 
-## What it shows (╭ರ_•́)
-
-#### Ready
-
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-20 at 5 11 59 PM" src="https://github.com/user-attachments/assets/058f16f5-76c1-4f45-9292-b77e7c42cda8" />
-
-<br>
-
-#### Building
-
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-20 at 5 12 16 PM" src="https://github.com/user-attachments/assets/f3cc5c26-6fd3-4e77-859f-e0691de239e5" />
-
-<br>
-
-#### Needs you
-
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-20 at 5 14 10 PM" src="https://github.com/user-attachments/assets/0b59dc49-53f1-4e6f-96f6-c5e7075de15d" />
+Glance down instead of switching windows. When Claude Code is waiting for your permission, the bar says
+**Needs you**. When it's finished, Clawd celebrates. It works with the **Claude desktop app** and with
+**Claude Code in the terminal**, across several sessions at once.
 
 <br>
 
-#### Done
+## What's on the bar
 
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-20 at 5 12 22 PM" src="https://github.com/user-attachments/assets/a2861c89-4eed-4410-bb4d-6cda91e292b5" />
+| | |
+|---|---|
+| **Ready** | Waiting for your prompt |
+| **Working** | A new Claude spinner word every few seconds (*Doodling…*, *Hustling…*), what it's doing (*Editing files · 2m 10s*) and how many sessions are busy |
+| **Needs you** | Claude is asking for permission. The controls on the right fade out so you don't miss it |
+| **Done!** | Confetti, a flag, and how long it took |
+| **♫ Music** | Song · artist with ⏮ ⏯ ⏭ for Spotify or Apple Music. Only there while a player is open |
+| **☀ Brightness** | 8 pixel segments, slide to set |
+| **🔊 Volume** | 8 pixel segments, slide to set |
 
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-20 at 5 12 19 PM" src="https://github.com/user-attachments/assets/7c75d239-2dea-45ea-bd3e-bbdf167442d4" />
-
-<br>
-<br>
-
-## Tap and hold (｡- .•)
-
-- **Tap** the mascot to jump back to your Claude session.
-- **Hold** the mascot to see details about the session.
-
-What you see depends on where you're using Claude Code:
-
-| Detail | Claude app | Terminal |
-|---|:---:|:---:|
-| Model and effort | ✓ | ✓ |
-| Context used | ✓ | ✓ |
-| Context limit | – | ✓ |
-| 5-hour and weekly usage | – | ✓ |
-| Project and branch | ✓ | ✓ |
-
-#### Claude app
-
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-30 at 1 19 04 AM" src="https://github.com/user-attachments/assets/8e0b7f41-957c-474d-b4ed-5280b057588b" />
+<p align="center"><img src="docs/waiting.png" alt="Touch Bar showing Needs you: Claude is asking for permission" width="100%"></p>
+<p align="center"><img src="docs/done.png" alt="Touch Bar showing Done! All finished, with confetti" width="100%"></p>
 
 <br>
 
-#### Terminal
+## Gestures
 
-<img width="1085" height="30" alt="Touch Bar Shot 2026-11-30 at 1 20 00 AM" src="https://github.com/user-attachments/assets/5912ab0d-c8c7-4812-9372-39adf184c05e" />
-
-<br>
-
-### Why can't I see my usage limits? (≖_≖ )
-
-Claude Code only shares usage limits with Touchbar Claude in Terminal, and only for Claude subscriptions, not API keys.
-
-Touchbar Claude hides them when they might be out of date, so you'll see them:
-
-- after Claude's first reply in a Terminal session
-- for up to 5 minutes after Claude's latest reply
-- when the Touch Bar is showing that Terminal session
-
-If they're missing, send a message in Terminal and hold the mascot again.
-
-If you use your own status line, see [Already have a status line?](#already-have-a-status-line)
+| Touch | What happens |
+|---|---|
+| Tap Clawd | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
+| Hold Clawd | Model and effort, context used, plan usage, project and branch |
+| Slide on ☀ or 🔊 | Set brightness or volume, like a trackpad (no jump where your finger lands) |
+| Tap ☀ | **Night mode**: very dim. Tap again to go back to your brightness |
+| Tap 🔊 | Mute / unmute |
+| Swipe the song name | ← next song, → previous song. Tap it to open the player |
+| Tap ✕ | Fold the bar away. Clawd stays in the Control Strip, tap him to bring it back |
 
 <br>
 
-## Install („• ֊ •„)
+## Install
 
-Open Terminal and go to the project folder:
+You need a **MacBook Pro with a Touch Bar** and the Command Line Tools (`xcode-select --install`).
+No full Xcode, no Homebrew, no Electron.
 
 ```bash
-cd path/to/touchbar-claude
-```
-
-Run the installer. It builds the app, sets up the Claude Code hooks and starts it:
-
-```bash
-./install.sh
-```
-
-To have it start on its own every time you log in, run this once instead:
-
-```bash
+git clone https://github.com/lamddassds/claude-code-touchbar.git
+cd claude-code-touchbar
 ./install.sh --login
 ```
 
+That builds the app, puts it in `~/Applications`, adds the Claude Code hooks to `~/.claude/settings.json`
+(a backup is saved next to it) and starts it at every login. Use `./install.sh` without `--login` if you'd
+rather start it yourself.
+
+The first time you press ⏯ ⏮ ⏭, macOS may ask whether Touchbar Claude may control Spotify or Music. Click **OK**.
+
 ### Already have a status line?
 
-The installer leaves your status line in place, so the context limit and usage won't show on the Touch Bar.
-
+The installer leaves your status line in place, so the context limit and plan usage won't show when you hold Clawd.
 To get both, add this near the top of your status line script:
 
 ```bash
@@ -109,60 +78,52 @@ input=$(cat)
 [ -x "$HOME/.claude/claudebar/claudebar-statusline.sh" ] && printf '%s' "$input" | "$HOME/.claude/claudebar/claudebar-statusline.sh"
 ```
 
-If your script already has a line like `input=$(cat)`, add only the second line below it, using your own variable name. This works for shell scripts (bash, zsh or sh).
-
-Thanks to [@TheIrrelevant](https://github.com/TheIrrelevant) for the tip!
+If your script already reads `input=$(cat)`, add only the second line.
 
 <br>
 
-## Everyday use (๑'ᵕ'๑)⸝*
+## Everyday use
 
-You only need to install once. After that:
-
-- **Start it** (for example after restarting your Mac): `open "build/Touchbar Claude.app"`
-- **After changing the code:** `./build.sh`, then quit Touchbar Claude from its menu bar icon and open it again
-- **Preview an animation:** menu bar icon → Preview animation
-- **Stop it:** menu bar icon → Quit Touchbar Claude
-
-<br>
-
-<img width="307" height="233" alt="image" src="https://github.com/user-attachments/assets/55aa0922-937b-41c1-bb30-450b2f58749b" />
+- **Menu bar icon → Music, brightness & volume**: turn the controls off to get the original status-only bar
+  next to Apple's Control Strip.
+- **Menu bar icon → Preview animation**: see every state without running Claude.
+- **Update**: `git pull && ./install.sh` (add `--login` if you use it).
+- **Uninstall**: `./install.sh --uninstall` removes the app, the hooks and the login item.
 
 <br>
 
-## Updating 〜⁠(⁠꒪⁠꒳⁠꒪⁠)⁠〜
+## Privacy and performance
 
-Touchbar Claude doesn't update itself. To get the latest version, go to the project folder and pull the changes:
-
-```bash
-cd path/to/touchbar-claude
-git pull
-```
-
-Then run the installer again. It rebuilds the app, refreshes the Claude Code hooks and restarts Touchbar Claude:
-
-```bash
-./install.sh
-```
-
-If you set it up to start at login, use `./install.sh --login` instead.
-
-To hear about new versions, click **Watch → Custom → Releases** at the top of the GitHub page.
+- **No network.** Status comes from Claude Code hooks writing small files to `~/.claude/claudebar`.
+  Music info comes from the notifications Spotify and Music already broadcast on your Mac.
+- **Light.** Measured on a 2018 13" MacBook Pro (Intel i5, 8 GB, macOS 15.7): about 11 % of one CPU core
+  while Clawd animates, about 9 MB of memory.
+- It uses private Touch Bar, brightness and media APIs (the same ones Pock and MTMR use), so a future
+  macOS update could break parts of it.
 
 <br>
 
-## Uninstall (•́ ᴖ •̀)
+## Credits
 
-```bash
-./install.sh --uninstall
-```
+This is a fork of **[Touchbar Claude](https://github.com/nokzon/touchbar-claude) by [Janelle Tan](https://github.com/nokzon)**,
+who made Clawd, his animations, the hooks and the status logic. Go give it a star!
+
+The music, brightness and volume controls, night mode, the calmer full-width layout and the installer
+for `~/Applications` were added by **[LoudFlow](https://loudflow.ai/?utm_source=github&utm_medium=readme&utm_campaign=claude-code-touchbar)**.
+
+<br>
+
+## Made by LoudFlow
+
+**[LoudFlow](https://loudflow.ai/?utm_source=github&utm_medium=readme&utm_campaign=claude-code-touchbar)** reads text aloud for you.
+Select text anywhere on your Mac or Windows PC and hear it in a natural voice. Built for people who'd rather listen than read.
+Only you see your texts.
 
 <br>
 
 ## License
 
-Made by [Janelle Tan](https://github.com/nokzon). Released under the [MIT License](LICENSE).
+[MIT](LICENSE). Original © Janelle Tan, additions © LoudFlow. If you share or build on this, please keep the
+copyright notice and link back to the original project.
 
-If you share or build on this, please keep the copyright notice and link back here.
-
-The MIT License also applies to all earlier versions of this project.
+*Not affiliated with Anthropic. Claude, Claude Code and Clawd are trademarks of Anthropic.*

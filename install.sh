@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds Touchbar Claude, installs the Claude Code hooks, and (optionally) starts it at login.
-#   ./install.sh            build + hooks + launch
+# Builds Touchbar Claude, puts it in ~/Applications, installs the Claude Code hooks and starts it.
+#   ./install.sh            build + install + hooks + launch   (run it again any time to update)
 #   ./install.sh --login    also start Touchbar Claude automatically when you log in
 #   ./install.sh --uninstall
 set -e
@@ -8,9 +8,11 @@ cd "$(dirname "$0")"
 HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
+APP="$HOME/Applications/Touchbar Claude.app"
+LABEL="com.touchbarclaude.app"
 
 if [ "$1" = "--uninstall" ]; then
-  python3 - "$SETTINGS" remove <<'PY'
+  [ -f "$SETTINGS" ] && python3 - "$SETTINGS" <<'PY'
 import json, sys
 p = sys.argv[1]
 s = json.load(open(p))
@@ -22,20 +24,30 @@ if not hooks: s.pop("hooks", None)
 if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine")
 json.dump(s, open(p, "w"), indent=2)
 PY
-  launchctl unload "$AGENT" 2>/dev/null || true
-  rm -f "$AGENT"; pkill -x TouchbarClaude || true
-  rm -rf "$HOOK_DIR"
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  rm -f "$AGENT"
+  pkill -x TouchbarClaude 2>/dev/null || true
+  rm -rf "$HOOK_DIR" "$APP"
   echo "Touchbar Claude removed."
   exit 0
 fi
 
+command -v swiftc >/dev/null 2>&1 || { echo "Swift not found. Install the Command Line Tools first: xcode-select --install" >&2; exit 1; }
+
 ./build.sh
+mkdir -p "$HOME/Applications"
+pkill -x TouchbarClaude 2>/dev/null || true
+sleep 0.5
+rm -rf "$APP"
+ditto "build/Touchbar Claude.app" "$APP"
+
 mkdir -p "$HOOK_DIR"
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
 chmod +x "$HOOK_DIR/claudebar-statusline.sh"
 
+mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"
 python3 - "$SETTINGS" <<'PY'
 import json, os, sys
@@ -62,7 +74,7 @@ for ev, matcher, st in wanted:
 if "statusLine" not in s:
     s["statusLine"] = {"type": "command", "command": '"$HOME/.claude/claudebar/claudebar-statusline.sh"'}
 elif "claudebar" not in s["statusLine"].get("command", ""):
-    print("You already have a statusLine, so plan usage % won't be shown on the Touch Bar.")
+    print("You already have a statusLine, so plan usage % won't be shown on the Touch Bar (see README).")
 json.dump(s, open(p, "w"), indent=2)
 print("Hooks installed in", p)
 PY
@@ -73,17 +85,18 @@ if [ "$1" = "--login" ]; then
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.touchbarclaude.app</string>
-  <key>ProgramArguments</key><array><string>$(pwd)/build/Touchbar Claude.app/Contents/MacOS/TouchbarClaude</string></array>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/TouchbarClaude</string></array>
   <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 PLIST
-  launchctl unload "$AGENT" 2>/dev/null || true
-  launchctl load "$AGENT"
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$AGENT"
   echo "Touchbar Claude will start at login."
+elif launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  launchctl kickstart "gui/$(id -u)/$LABEL"   # already set to start at login: restart it the same way
+else
+  open "$APP"
 fi
-
-pkill -x TouchbarClaude 2>/dev/null || true
-sleep 0.5
-open "build/Touchbar Claude.app"
 echo "Touchbar Claude is running. Look at your Touch Bar."

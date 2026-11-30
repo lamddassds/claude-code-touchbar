@@ -32,6 +32,14 @@ enum PrivateTouchBar {
         unsafeBitCast(method_getImplementation(m), to: F.self)(NSTouchBar.self, sel, bar, trayId.rawValue as NSString)
     }
 
+    /// Placement 1 = the whole Touch Bar (the Control Strip folds away); used when our own controls are shown.
+    static func presentFullWidth(_ bar: NSTouchBar, trayId: NSTouchBarItem.Identifier) {
+        let sel = NSSelectorFromString("presentSystemModalTouchBar:placement:systemTrayItemIdentifier:")
+        guard let m = class_getClassMethod(NSTouchBar.self, sel) else { return present(bar, trayId: trayId) }
+        typealias F = @convention(c) (AnyClass, Selector, NSTouchBar, Int64, NSString) -> Void
+        unsafeBitCast(method_getImplementation(m), to: F.self)(NSTouchBar.self, sel, bar, 1, trayId.rawValue as NSString)
+    }
+
     static func minimize(_ bar: NSTouchBar) {
         let sel = NSSelectorFromString("minimizeSystemModalTouchBar:")
         guard let m = class_getClassMethod(NSTouchBar.self, sel) else { return }
@@ -291,7 +299,9 @@ final class MascotView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    static let fullWidth: CGFloat = 660
+    /// 660 alone; narrower when the music / brightness / volume controls sit next to it.
+    static var fullWidth: CGFloat = 660
+    static let fullWidthWithControls: CGFloat = 500
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: compact ? 46 : Self.fullWidth, height: 30) }
 
@@ -325,9 +335,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     let model = StatusModel()
     let trayId = NSTouchBarItem.Identifier("com.touchbarclaude.tray")
     let mainId = NSTouchBarItem.Identifier("com.touchbarclaude.main")
+    let ctrlId = NSTouchBarItem.Identifier("com.touchbarclaude.controls")
+    let closeId = NSTouchBarItem.Identifier("com.touchbarclaude.close")
+    var closeView: CloseView!
     var bar: NSTouchBar!
     var trayView: MascotView!
     var fullView: MascotView!
+    var controlsView: ControlsView!
+    private var fullWidthConstraint: NSLayoutConstraint!
+
+    /// Music, brightness and volume next to the mascot (the bar then takes the whole Touch Bar).
+    var showControls: Bool {
+        get { UserDefaults.standard.object(forKey: "showControls") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showControls") }
+    }
+    let controlsItem = NSMenuItem(title: "Music, brightness & volume", action: nil, keyEquivalent: "")
     var statusItem: NSStatusItem!
     var timer: Timer?
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -380,8 +402,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         Renderer.workingTitleWidth = SpinnerVerbs.all
             .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }
             .max() ?? 82
+        MascotView.fullWidth = showControls ? MascotView.fullWidthWithControls : 660
         fullView = MascotView(model: model, compact: false)
-        fullView.widthAnchor.constraint(equalToConstant: MascotView.fullWidth).isActive = true
+        fullWidthConstraint = fullView.widthAnchor.constraint(equalToConstant: MascotView.fullWidth)
+        fullWidthConstraint.isActive = true
+        controlsView = ControlsView(frame: .zero)
+        controlsView.widthAnchor.constraint(equalToConstant: ControlsView.width).isActive = true
+        closeView = CloseView(frame: .zero)
+        closeView.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        closeView.onTap = { [weak self] in self?.hideBar() }
         trayView = MascotView(model: model, compact: true)
         trayView.widthAnchor.constraint(equalToConstant: 46).isActive = true
         // Tap: jump to the app running Claude. Long-press: model / context / usage details.
@@ -395,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
         bar = NSTouchBar()
         bar.delegate = self
-        bar.defaultItemIdentifiers = [mainId]
+        bar.defaultItemIdentifiers = showControls ? [closeId, mainId, ctrlId] : [mainId]
 
         let tray = NSCustomTouchBarItem(identifier: trayId)
         tray.view = trayView
@@ -412,6 +441,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         model.tick()
         showBar()
 
+        // Scriptable previews (same as menu bar icon → Preview animation), e.g. for recording demos:
+        // post the distributed notification "com.touchbarclaude.preview" with object idle|working|waiting|done.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(previewFromNotification(_:)),
+            name: .init("com.touchbarclaude.preview"), object: nil, suspensionBehavior: .deliverImmediately)
+
         timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.frame() }
         RunLoop.main.add(timer!, forMode: .common)
     }
@@ -421,9 +455,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         checkScreenshot()
         fullView.needsDisplay = true
         trayView.needsDisplay = true
+        frameCount &+= 1
+        if showControls {
+            let dim = model.mood == .waiting
+            if dim != controlsView.dimmed { controlsView.dimmed = dim; controlsView.needsDisplay = true }
+            if controlsView.isAnimating || frameCount % 10 == 0 { controlsView.needsDisplay = true }
+        }
+    }
+    private var frameCount = 0
+
+    @objc func showBar() {
+        if showControls { PrivateTouchBar.presentFullWidth(bar, trayId: trayId) } else { PrivateTouchBar.present(bar, trayId: trayId) }
     }
 
-    @objc func showBar() { PrivateTouchBar.present(bar, trayId: trayId) }
+    @objc private func toggleControls(_ sender: NSMenuItem) {
+        showControls.toggle()
+        sender.state = showControls ? .on : .off
+        MascotView.fullWidth = showControls ? MascotView.fullWidthWithControls : 660
+        fullWidthConstraint.constant = MascotView.fullWidth
+        fullView.invalidateIntrinsicContentSize()
+        bar.defaultItemIdentifiers = showControls ? [closeId, mainId, ctrlId] : [mainId]
+        hideBar()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.showBar() }
+    }
     @objc func hideBar() { PrivateTouchBar.minimize(bar) }
 
     @objc private func toggleKeep(_ sender: NSMenuItem) {
@@ -433,9 +487,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
-        guard id == mainId else { return nil }
         let item = NSCustomTouchBarItem(identifier: id)
-        item.view = fullView
+        switch id {
+        case mainId: item.view = fullView
+        case ctrlId: item.view = controlsView
+        case closeId: item.view = closeView
+        default: return nil
+        }
         return item
     }
 
@@ -458,6 +516,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let auto = menu.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
         auto.target = self
         auto.state = autoShow ? .on : .off
+        controlsItem.action = #selector(toggleControls(_:))
+        controlsItem.target = self
+        controlsItem.state = showControls ? .on : .off
+        menu.addItem(controlsItem)
         menu.addItem(.separator())
         let previewMenu = NSMenu()
         for (title, m) in [("Idle", Mood.idle), ("Building", .working), ("Needs you", .waiting), ("Done + flag", .done)] {
@@ -480,6 +542,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     @objc private func toggleAuto(_ sender: NSMenuItem) {
         autoShow.toggle()
         sender.state = autoShow ? .on : .off
+    }
+
+    @objc private func previewFromNotification(_ n: Notification) {
+        guard let raw = n.object as? String, let m = Mood(rawValue: raw) else { return }
+        showBar()
+        model.startPreview(m)
     }
 
     @objc private func preview(_ sender: NSMenuItem) {
