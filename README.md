@@ -28,7 +28,7 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
-- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to switch Opus / Sonnet / Haiku / Fable, hold it for an effort slider.
+- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Opus / Sonnet / Haiku / Fable, hold it for an effort slider up to **ultracode**. *Back* sends your choice.
 - 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
@@ -82,11 +82,17 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 
 #### Steering the chat
 
-**Tap Model**: pick the model (the current one is underlined)
-<img src="docs/gallery/model-picker.png" alt="Model picker: Opus underlined, Sonnet, Haiku, Fable" width="100%">
+**Tap Model**: the model picker. Tapping a model only previews it, Clawd tries on its outfit
+<img src="docs/gallery/model-preview.png" alt="Sonnet chosen (orange, underlined), Clawd wearing the beret; a dot under Opus, the model in use; a Back button" width="100%">
 
-**Hold Model**: an effort slider, low to max. Slide (or tap a stop) and let go
-<img src="docs/gallery/effort-picker.png" alt="Effort slider set to high" width="100%">
+**Hold Model** (or hold a model in the picker): the effort slider, low to max, and then **ultracode**
+<img src="docs/gallery/effort-picker.png" alt="Effort slider set to high, with a Back button" width="100%">
+<img src="docs/gallery/effort-ultracode.png" alt="Effort slider on ultracode, its letters in flowing warm colours" width="100%">
+
+**‹ Back** sends what you chose (`/model …`, then `/effort …`) and returns to the bar. Leave it alone and nothing is sent.
+
+**Several sessions**: a pixel per session in its colour (working, asking, done, idle), a line under the one on the bar, and its project's name
+<img src="docs/gallery/sessions.png" alt="Hustling... Editing files 2m 14s · my-app, then three pixels: orange, gold, grey" width="100%">
 
 **Tap Context**: `/compact`, and the bar confirms it
 <img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
@@ -117,8 +123,9 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 | **Tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
 | **Tap the words** | Details: model and effort, context, plan usage, project and branch, for 15 s (holding anywhere works too) |
 | **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
-| **Details → tap Model** | Pick Opus, Sonnet, Haiku or Fable (`/model …`) |
-| **Details → hold Model** | Effort slider: slide to low, medium, high, xhigh or max and let go (`/effort …`) |
+| **Details → tap Model** | Model picker: tap Opus, Sonnet, Haiku or Fable to preview it |
+| **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode (holding a model in the picker opens it too) |
+| **‹ Back** | Sends the choice (`/model …`, `/effort …`) and returns. Nothing is sent without it |
 | **Deny** (grey) | Tap: Claude gets a no |
 | **Allow** (orange) | Hold until the light band has filled it (0.6 s). A quick brush never approves anything |
 | **Slide on ☀ or 🔊** | Set brightness or volume, like a trackpad: no jump where your finger lands |
@@ -147,8 +154,8 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 
 ## Steer the chat from the Touch Bar
 
-Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to switch models, or hold
-**Model** for the effort slider. Touchbar Claude types the command into the Claude chat in front (the desktop
+Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to choose a model, or hold
+**Model** for the effort slider (up to `ultracode`); **Back** sends your choice. Touchbar Claude types the command into the Claude chat in front (the desktop
 app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it.
 
 - macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*

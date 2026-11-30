@@ -29,6 +29,9 @@ struct Scene {
     var t: Double          // seconds since this mood started
     var title: String
     var subtitle: String
+    /// One pixel per active session (when there's more than one), in its state's colour; `focusPip` is the one shown.
+    var pips: [Mood] = []
+    var focusPip = -1
 }
 
 /// What Clawd wears for the model the session uses (original pixel art, drawn like the body).
@@ -817,7 +820,23 @@ enum Renderer {
         // spinner verb plus "..."), so it doesn't jump as the words and dots change.
         let titleCol = sc.mood == .working ? workingTitleWidth : title.size().width
         let subX = x + titleCol + 10
-        sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: max(0, maxX - subX), height: sub.size().height),
+        let pipsW: CGFloat = sc.pips.count > 1 ? CGFloat(sc.pips.count) * 7 + 10 : 0
+        let subW = max(0, min(ceil(sub.size().width), maxX - subX - pipsW))
+        sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: subW, height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        guard sc.pips.count > 1, let c = NSGraphicsContext.current?.cgContext else { return }
+        // Sessions: one pixel each, coloured by what it's doing; a line under the one on the bar.
+        var px = subX + subW + 10
+        let py = bounds.midY - 2
+        for (i, m) in sc.pips.enumerated() {
+            let col: CGColor = m == .working ? C.clay : m == .waiting ? C.gold : m == .done ? rgb(0x8BD17C) : CGColor(gray: 1, alpha: 0.32)
+            c.setFillColor(col)
+            c.fill(CGRect(x: px, y: py, width: 4, height: 4))
+            if i == sc.focusPip {
+                c.setFillColor(CGColor(gray: 1, alpha: 0.75))
+                c.fill(CGRect(x: px, y: py + 6, width: 4, height: 1))
+            }
+            px += 7
+        }
     }
 }

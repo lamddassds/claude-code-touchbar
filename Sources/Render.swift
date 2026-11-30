@@ -18,6 +18,9 @@ enum DocRenderer {
         var limits: Limits? = nil
         var picker: Picker? = nil
         var outfit: Outfit = .opus
+        var chosen: String? = nil
+        var pips: [Mood] = []
+        var focusPip = -1
     }
 
     static func run(outDir: String) {
@@ -50,6 +53,12 @@ enum DocRenderer {
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model),
             Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .effort),
+            Shot(name: "effort-ultracode", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "ultracode"), picker: .effort),
+            Shot(name: "model-preview", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model, outfit: .sonnet, chosen: "sonnet"),
+            Shot(name: "sessions", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s · my-app",
+                 pips: [.working, .waiting, .idle], focusPip: 0)),
             Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Sent /compact")),
             Shot(name: "outfit-opus", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Opus 5.5"), outfit: .opus),
             Shot(name: "outfit-sonnet", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Sonnet 5.5"), outfit: .sonnet),
@@ -125,7 +134,7 @@ enum DocRenderer {
         let b = CGRect(x: 0, y: 0, width: sw, height: size.height)
         if let p = s.picker {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
-            PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), pressed: nil)
+            PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil)
         } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
             DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits)

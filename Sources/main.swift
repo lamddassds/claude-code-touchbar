@@ -250,6 +250,23 @@ final class StatusModel {
 
     func scene() -> Scene {
         var s = baseScene()
+        if preview == nil {
+            // Several sessions: a pixel for each, and the name of the project the bar is showing.
+            let now = Date().timeIntervalSince1970
+            let active = sessions.filter { x in
+                switch x.state {
+                case "working": return now - x.updated < Self.staleWorking
+                case "waiting": return true
+                case "done": return now - x.since < Self.doneHold
+                default: return now - x.updated < 30 * 60
+                }
+            }.sorted { $0.id < $1.id }.prefix(6)
+            if active.count > 1 {
+                s.pips = active.map { x in x.state == "working" ? .working : x.state == "waiting" ? .waiting : x.state == "done" ? .done : .idle }
+                s.focusPip = active.firstIndex { $0.id == focusSession?.id } ?? -1
+                if let project = detailInfo().0?.project, !project.isEmpty { s.subtitle += " · " + project }
+            }
+        }
         if let toast, CACurrentMediaTime() < toast.until { s.subtitle = toast.text }
         return s
     }
@@ -275,7 +292,6 @@ final class StatusModel {
             var sub: String
             if let s = w.first, !isPreview {
                 sub = "\(Self.label(for: s.tool)) · \(Self.duration(now - s.workStart))"
-                if w.count > 1 { sub += " · \(w.count) sessions" }
             } else {
                 sub = "Editing files · \(Self.duration(t))"
             }
@@ -359,23 +375,16 @@ final class MascotView: NSView {
         addGestureRecognizer(slide)
     }
 
-    /// Effort slider: follow the finger, set the level when it lets go.
-    private var slidingEffort: Int?
+    /// Effort slider: follow the finger; the level is chosen (not sent) when it lets go.
     @objc private func slid(_ g: NSPanGestureRecognizer) {
         guard !compact, showingPicker, picker == .effort else { return }
         let i = EffortSlider.index(at: g.location(in: self).x, in: bounds)
         switch g.state {
-        case .began, .changed:
-            slidingEffort = i
-            pickerUntil = CACurrentMediaTime() + 10
-        case .ended:
-            slidingEffort = nil
-            closePicker()
-            detailsUntil = 0
-            onCommand?("/effort " + EffortSlider.levels[i])
-        default:
-            slidingEffort = nil
+        case .began, .changed: slidingEffort = i
+        case .ended: slidingEffort = nil; chosenEffort = i
+        default: slidingEffort = nil
         }
+        keepPickerOpen()
         needsDisplay = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -389,47 +398,67 @@ final class MascotView: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: compact ? 46 : Self.fullWidth, height: 30) }
 
-    // MARK: Details actions: tap CONTEXT = /compact, tap MODEL = pick a model, hold MODEL = pick the effort.
-    var onCommand: ((String) -> Void)?
+    // MARK: Details actions
+    // Tap CONTEXT = /compact. Tap MODEL = model picker, hold MODEL = effort slider. In the pickers a tap
+    // only previews (Clawd tries the outfit on, the slider moves); nothing is sent until you press Back.
+    // Holding a model in the model picker opens the effort slider for it.
+    var onCommands: (([String]) -> Void)?
     private(set) var picker: Picker?
     private var pickerUntil: Double = 0
     private var pickerHits: [(String, CGRect)] = []
     private var pickerPressed: (String, Double)?
+    private var chosenModel: String?
+    private var chosenEffort: Int?
+    private var slidingEffort: Int?
     var showingPicker: Bool { picker != nil && CACurrentMediaTime() < pickerUntil }
 
-    func openPicker(_ p: Picker) {
-        picker = p
-        pickerUntil = CACurrentMediaTime() + 10
+    private func keepPickerOpen() {
+        pickerUntil = CACurrentMediaTime() + 20
         detailsUntil = max(detailsUntil, pickerUntil)
     }
-    func closePicker() { picker = nil; pickerUntil = 0 }
+    func openPicker(_ p: Picker) {
+        if picker == nil { chosenModel = nil; chosenEffort = nil }
+        picker = p
+        keepPickerOpen()
+    }
+    /// Closing without Back (it timed out) drops the choice: only Back sends.
+    func closePicker() { picker = nil; pickerUntil = 0; chosenModel = nil; chosenEffort = nil; slidingEffort = nil }
+
+    /// Back: send what changed (model first, then effort), then return to the plain bar.
+    private func applyAndClose() {
+        let (d, _) = model.detailInfo()
+        var commands: [String] = []
+        if let m = chosenModel, m != Picker.model.current(d) { commands.append(Picker.model.command(m)) }
+        if let e = chosenEffort, EffortSlider.levels[e] != Picker.effort.current(d) { commands.append("/effort " + EffortSlider.levels[e]) }
+        closePicker()
+        detailsUntil = 0
+        if !commands.isEmpty { onCommands?(commands) }
+    }
 
     private func detailsHit(_ p: CGPoint) -> String? {
         DetailsRenderer.lastRects.first { $0.value.contains(p) }?.key
     }
 
+    private func pickerHit(_ p: CGPoint) -> String? { pickerHits.first { $0.1.contains(p) }?.0 }
+
     @objc private func tapped(_ g: NSClickGestureRecognizer) {
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
         let p = g.location(in: self)
-        if !compact, showingPicker, picker == .effort, EffortSlider.track(in: bounds).insetBy(dx: -8, dy: 0).contains(p) {
-            let i = EffortSlider.index(at: p.x, in: bounds)
-            closePicker()
-            detailsUntil = 0
-            onCommand?("/effort " + EffortSlider.levels[i])
-            return
-        }
         if !compact, showingPicker, let picker {
-            if let hit = pickerHits.first(where: { $0.1.contains(p) }) {
-                pickerPressed = (hit.0, CACurrentMediaTime())
-                closePicker()
-                detailsUntil = 0
-                onCommand?(picker.command(hit.0))
-            } else { closePicker() }   // a tap beside the options closes the picker
+            let hit = pickerHit(p)
+            if let hit { pickerPressed = (hit, CACurrentMediaTime()) }
+            switch hit {
+            case "back"?: applyAndClose(); return
+            case "track"?: chosenEffort = EffortSlider.index(at: p.x, in: bounds)
+            case let value? where picker == .model: chosenModel = value
+            default: break   // beside the options: stay
+            }
+            keepPickerOpen()
             return
         }
         if !compact, showingDetails {
             switch detailsHit(p) {
-            case "context": detailsUntil = 0; onCommand?("/compact"); return
+            case "context": detailsUntil = 0; onCommands?(["/compact"]); return
             case "model": openPicker(.model); return
             default: break
             }
@@ -441,11 +470,19 @@ final class MascotView: NSView {
         guard g.state == .began else { return }
         swallowTap = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
-        if !compact, showingPicker { return }   // a slow slide on the effort slider is not a long press
-        if !compact, showingDetails, !showingPicker {
-            switch detailsHit(g.location(in: self)) {
+        let p = g.location(in: self)
+        if !compact, showingPicker {
+            // Hold a model: choose it and go on to its effort. (A slow slide on the slider is not a hold.)
+            if picker == .model, let hit = pickerHit(p), hit != "back" {
+                chosenModel = hit
+                openPicker(.effort)
+            }
+            return
+        }
+        if !compact, showingDetails {
+            switch detailsHit(p) {
             case "model": openPicker(.effort); return
-            case "context": detailsUntil = 0; onCommand?("/compact"); return
+            case "context": detailsUntil = 0; onCommands?(["/compact"]); return
             default: break
             }
         }
@@ -460,13 +497,16 @@ final class MascotView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        Renderer.outfit = Self.outfitsOn ? Outfit.forModel(model.detailInfo().0?.model) : .none
-        if !compact, showingPicker, let picker {
+        let picking = !compact && showingPicker
+        // In the model picker Clawd tries on the outfit of the model you're choosing.
+        let shownModel = picking ? (chosenModel ?? model.detailInfo().0?.model) : model.detailInfo().0?.model
+        Renderer.outfit = Self.outfitsOn ? Outfit.forModel(shownModel) : .none
+        if picking, let picker {
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, _) = model.detailInfo()
             let pressed = pickerPressed.flatMap { CACurrentMediaTime() - $0.1 < 0.2 ? $0.0 : nil }
-            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), pressed: pressed,
-                                             effortIndex: slidingEffort, sliding: slidingEffort != nil)
+            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), chosen: chosenModel,
+                                             pressed: pressed, effortIndex: slidingEffort ?? chosenEffort, sliding: slidingEffort != nil)
         } else if showingDetails {
             if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
@@ -605,7 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self.model.answer(a, allow: allow)
         }
         controlsView.onOpenClaude = { [weak self] in self?.model.activateFocusApp() }
-        fullView.onCommand = { [weak self] cmd in self?.sendCommand(cmd) }
+        fullView.onCommands = { [weak self] cmds in self?.sendCommands(cmds) }
 
         bar = NSTouchBar()
         bar.delegate = self
@@ -655,6 +695,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     /// Types a slash command into the Claude chat in front and presses Return. Never while Claude is
     /// asking for permission (Return would answer it), and only into Claude or a terminal / editor.
+    /// Several commands one after another (model, then effort), each typed once the last one went through.
+    func sendCommands(_ commands: [String]) {
+        for (i, cmd) in commands.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.4) { [weak self] in self?.sendCommand(cmd) }
+        }
+    }
+
     func sendCommand(_ command: String) {
         guard KeyTyper.trusted else {
             KeyTyper.askForPermission()

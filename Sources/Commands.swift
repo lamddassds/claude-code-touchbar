@@ -89,27 +89,30 @@ enum Picker: Equatable {
 }
 
 enum PickerRenderer {
-    private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let optionFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    private static let backFont = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     private static let clay = CGColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
+    static let backWidth: CGFloat = 60
+    /// Where the options (or the slider) start: after the mascot and the Back button.
+    static func contentX(_ bounds: CGRect) -> CGFloat { bounds.minX + 50 + backWidth + 12 }
 
-    /// "MODEL   Opus  Sonnet  Haiku  Fable" — the current one in Claude's colour with a pixel underline.
-    /// Returns each option's tap area.
+    /// "‹ Back   Opus  Sonnet  Haiku  Fable": picking only previews (the chosen one is orange and underlined,
+    /// Clawd tries on its outfit); Back sends it. The model the chat uses now keeps a small dot.
+    /// Returns the tap areas: "back", then each option (or "track" for the effort slider).
     @discardableResult
-    static func draw(_ c: CGContext, bounds: CGRect, picker: Picker, current: String?, pressed: String?,
+    static func draw(_ c: CGContext, bounds: CGRect, picker: Picker, current: String?, chosen: String?, pressed: String?,
                      effortIndex: Int? = nil, sliding: Bool = false) -> [(String, CGRect)] {
+        var hits = [("back", backButton(c, bounds, pressed: pressed == "back"))]
         if picker == .effort {
-            let i = effortIndex ?? current.flatMap { EffortSlider.levels.firstIndex(of: $0) }
-            EffortSlider.draw(c, bounds: bounds, index: i, sliding: sliding)
-            return [("track", EffortSlider.track(in: bounds))]
+            let now = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }
+            EffortSlider.draw(c, bounds: bounds, index: effortIndex ?? now, sliding: sliding)
+            hits.append(("track", EffortSlider.track(in: bounds)))
+            return hits
         }
-        var x = bounds.minX + 54
-        let label = NSAttributedString(string: picker.label, attributes: [.font: labelFont, .foregroundColor: NSColor(white: 1, alpha: 0.45)])
-        label.draw(at: NSPoint(x: x, y: bounds.midY - label.size().height / 2))
-        x += label.size().width + 14
-        var hits: [(String, CGRect)] = []
+        var x = contentX(bounds)
+        let pick = chosen ?? current
         for (value, title) in picker.options {
-            let on = value == current
+            let on = value == pick
             let s = NSAttributedString(string: title, attributes: [.font: optionFont,
                 .foregroundColor: on ? (NSColor(cgColor: clay) ?? .orange) : NSColor(white: 1, alpha: 0.85)])
             let w = ceil(s.size().width) + 20
@@ -125,60 +128,133 @@ enum PickerRenderer {
                 c.setFillColor(clay)
                 c.fill(CGRect(x: r.minX + 10, y: r.maxY - 4, width: ceil(s.size().width), height: 2))
             }
+            if value == current, current != pick {   // what the chat uses now
+                c.setFillColor(CGColor(gray: 1, alpha: 0.55))
+                c.fill(CGRect(x: r.midX - 1.5, y: r.maxY - 4, width: 3, height: 3))
+            }
             hits.append((value, CGRect(x: r.minX, y: bounds.minY, width: r.width, height: bounds.height)))
             x += w + 2
         }
         return hits
     }
+
+    /// A small plate with a pixel chevron: the way out of a picker (and the moment the choice is sent).
+    private static func backButton(_ c: CGContext, _ bounds: CGRect, pressed: Bool) -> CGRect {
+        let r = CGRect(x: bounds.minX + 50, y: bounds.minY + 3, width: backWidth, height: bounds.height - 6)
+        c.setFillColor(CGColor(gray: 1, alpha: pressed ? 0.3 : 0.13))
+        c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        let word = NSAttributedString(string: "Back", attributes: [.font: backFont, .foregroundColor: NSColor(white: 1, alpha: 0.9)])
+        let ws = word.size()
+        let x = r.midX - (6 + 5 + ws.width) / 2
+        Icons.draw(c, ["..#", ".#.", "#..", ".#.", "..#"], center: CGPoint(x: x + 3, y: r.midY), px: 2, color: CGColor(gray: 1, alpha: 0.9))
+        word.draw(at: NSPoint(x: x + 6 + 5, y: r.midY - ws.height / 2))
+        return CGRect(x: r.minX, y: bounds.minY, width: r.width, height: bounds.height)
+    }
 }
 
-/// Effort as a slider (low … max), like Claude's old thinking slider: 5 stops on a pixel track.
+/// Effort as a slider, like the effort / thinking-time sliders in Claude and ChatGPT: a thin track with
+/// round stops, a round thumb and the level names under the stops. After Max, set a little apart,
+/// comes **ultracode**, its letters slowly flowing through warm colours (never blinking).
 /// Slide or tap; it's set when you let go.
 enum EffortSlider {
-    static let levels = ["low", "medium", "high", "xhigh", "max"]
+    static let levels = ["low", "medium", "high", "xhigh", "max", "ultracode"]
+    static let ultra = 5
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
-    private static let valueFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    private static let nameFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+    private static let nameFontOn = NSFont.systemFont(ofSize: 9.5, weight: .bold)
     private static let clay = CGColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
+    /// ultracode's colours: Claude orange, gold, pink, lilac, sky, back to orange.
+    private static let flow: [(CGFloat, CGFloat, CGFloat)] = [
+        (0.85, 0.47, 0.34), (0.95, 0.76, 0.31), (0.91, 0.44, 0.66), (0.62, 0.55, 1.0), (0.44, 0.72, 0.91), (0.85, 0.47, 0.34)]
 
-    /// The track's area (for touches): from the label to leave room for the level's name.
-    static func track(in bounds: CGRect) -> CGRect {
-        let label = NSAttributedString(string: "EFFORT", attributes: [.font: labelFont]).size().width
-        let x0 = bounds.minX + 54 + label + 22
-        return CGRect(x: x0, y: bounds.minY, width: max(120, bounds.maxX - 84 - x0), height: bounds.height)
+    static func flowColor(_ phase: Double, alpha: CGFloat = 1) -> NSColor {
+        let p = phase - floor(phase)
+        let f = p * Double(flow.count - 1)
+        let i = Int(f), u = CGFloat(f - Double(i))
+        let a = flow[i], b = flow[min(i + 1, flow.count - 1)]
+        return NSColor(srgbRed: a.0 + (b.0 - a.0) * u, green: a.1 + (b.1 - a.1) * u, blue: a.2 + (b.2 - a.2) * u, alpha: alpha)
     }
 
-    static func stopX(_ i: Int, _ t: CGRect) -> CGFloat { t.minX + 6 + (t.width - 12) * CGFloat(i) / CGFloat(levels.count - 1) }
+    /// The track's area (for touches), right of the EFFORT label.
+    static func track(in bounds: CGRect) -> CGRect {
+        let x0 = PickerRenderer.contentX(bounds) + 4
+        return CGRect(x: x0, y: bounds.minY, width: max(200, bounds.maxX - 30 - x0), height: bounds.height)
+    }
+
+    /// Stops: low … max evenly, ultracode one step further plus a small gap.
+    static func stopX(_ i: Int, _ t: CGRect) -> CGFloat {
+        let gap: CGFloat = 14
+        let step = (t.width - 24 - gap) / CGFloat(levels.count - 1)
+        return t.minX + 12 + step * CGFloat(i) + (i == ultra ? gap : 0)
+    }
 
     static func index(at x: CGFloat, in bounds: CGRect) -> Int {
         let t = track(in: bounds)
-        let f = (x - t.minX - 6) / max(1, t.width - 12) * CGFloat(levels.count - 1)
-        return min(levels.count - 1, max(0, Int(f.rounded())))
+        return (0..<levels.count).min { abs(stopX($0, t) - x) < abs(stopX($1, t) - x) } ?? 0
     }
 
-    static func draw(_ c: CGContext, bounds: CGRect, index: Int?, sliding: Bool) {
-        let label = NSAttributedString(string: "EFFORT", attributes: [.font: labelFont, .foregroundColor: NSColor(white: 1, alpha: 0.45)])
-        label.draw(at: NSPoint(x: bounds.minX + 54, y: bounds.midY - label.size().height / 2))
-        let t = track(in: bounds), y = bounds.midY
-        let i = index ?? -1
-        // The line: lit up to the chosen stop.
-        for k in 0..<(levels.count - 1) {
-            let a = stopX(k, t), b = stopX(k + 1, t)
-            c.setFillColor(k < i ? clay : CGColor(gray: 1, alpha: 0.2))
-            c.fill(CGRect(x: a, y: y - 1.5, width: b - a, height: 3))
-        }
-        // The stops, then the knob on the chosen one.
-        for k in 0..<levels.count {
-            c.setFillColor(k <= i ? clay : CGColor(gray: 1, alpha: 0.38))
-            c.fill(CGRect(x: stopX(k, t) - 3.5, y: y - 3.5, width: 7, height: 7))
-        }
-        if i >= 0 {
-            let kx = stopX(i, t)
-            let knob = CGRect(x: kx - 5, y: y - (sliding ? 11 : 9), width: 10, height: sliding ? 22 : 18)
-            c.setFillColor(CGColor(gray: 1, alpha: 1))
-            c.addPath(CGPath(roundedRect: knob, cornerWidth: 2, cornerHeight: 2, transform: nil))
+    static func draw(_ c: CGContext, bounds: CGRect, index: Int?, sliding: Bool, now: Double = CACurrentMediaTime()) {
+        let t = track(in: bounds)
+        let y = bounds.minY + 10           // the track; the names sit under it
+        let sel = index ?? -1
+
+        // Track: a thin rounded line, lit up to the chosen stop; the bit to ultracode is its own piece.
+        func line(_ a: CGFloat, _ b: CGFloat, _ col: CGColor) {
+            c.setFillColor(col)
+            c.addPath(CGPath(roundedRect: CGRect(x: a, y: y - 1.5, width: b - a, height: 3), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
             c.fillPath()
-            let v = NSAttributedString(string: levels[i], attributes: [.font: valueFont, .foregroundColor: NSColor(cgColor: clay) ?? .orange])
-            v.draw(at: NSPoint(x: t.maxX + 14, y: y - v.size().height / 2 - 1))
+        }
+        line(stopX(0, t), stopX(ultra - 1, t), CGColor(gray: 1, alpha: 0.18))
+        line(stopX(ultra, t) - 2, stopX(ultra, t) + 2, CGColor(gray: 1, alpha: 0.18))
+        if sel > 0 { line(stopX(0, t), stopX(min(sel, ultra - 1), t), clay) }
+        if sel == ultra {   // the reach into ultracode flows
+            let a = stopX(ultra - 1, t) + 4, b = stopX(ultra, t)
+            let n = 12
+            for k in 0..<n {
+                let x = a + (b - a) * CGFloat(k) / CGFloat(n)
+                c.setFillColor(flowColor(Double(k) / Double(n) * 0.5 - now * 0.35).cgColor)
+                c.fill(CGRect(x: x, y: y - 1.5, width: (b - a) / CGFloat(n) + 0.5, height: 3))
+            }
+        }
+
+        // Stops: round dots.
+        for k in 0..<levels.count {
+            let on = k <= sel
+            let col: CGColor = k == ultra ? flowColor(-now * 0.35, alpha: on ? 1 : 0.8).cgColor
+                : on ? clay : CGColor(gray: 1, alpha: 0.4)
+            c.setFillColor(col)
+            c.fillEllipse(in: CGRect(x: stopX(k, t) - 2.5, y: y - 2.5, width: 5, height: 5))
+        }
+
+        // Names under the stops; ultracode's letters flow through the colours.
+        for k in 0..<levels.count {
+            let on = k == sel
+            let text = levels[k]
+            let s = NSMutableAttributedString(string: text, attributes: [.font: on ? nameFontOn : nameFont,
+                .foregroundColor: on ? (NSColor(cgColor: clay) ?? .orange) : NSColor(white: 1, alpha: 0.5)])
+            if k == ultra {
+                for (j, _) in text.enumerated() {
+                    s.addAttribute(.foregroundColor, value: flowColor(Double(j) * 0.07 - now * 0.35, alpha: on ? 1 : 0.85),
+                                   range: NSRange(location: j, length: 1))
+                }
+            }
+            let sz = s.size()
+            var x = stopX(k, t) - sz.width / 2
+            x = min(max(x, t.minX - 6), bounds.maxX - 2 - sz.width)
+            s.draw(at: NSPoint(x: x, y: bounds.maxY - sz.height - 0.5))
+        }
+
+        // Thumb: a round white knob on the chosen stop (a bit bigger under the finger).
+        if sel >= 0 {
+            let d: CGFloat = sliding ? 15 : 12
+            let kx = stopX(sel, t)
+            if sel == ultra {   // a soft flowing ring around it
+                c.setFillColor(flowColor(-now * 0.35, alpha: 0.45).cgColor)
+                c.fillEllipse(in: CGRect(x: kx - d / 2 - 2.5, y: y - d / 2 - 2.5, width: d + 5, height: d + 5))
+            }
+            c.setFillColor(CGColor(gray: 1, alpha: 1))
+            c.fillEllipse(in: CGRect(x: kx - d / 2, y: y - d / 2, width: d, height: d))
         }
     }
 }
