@@ -35,19 +35,50 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 ## Every state
 
-<table>
-  <tr><td><b>Ready</b><br><sub>waiting for your prompt</sub></td><td><img src="docs/ready.png" alt="Ready: waiting for your prompt"></td></tr>
-  <tr><td><b>Working</b><br><sub>a new Claude word every few seconds, what it's doing, for how long</sub></td><td><img src="docs/working.png" alt="Hustling... Editing files 2m 14s"></td></tr>
-  <tr><td><b>Needs you</b><br><sub>what Claude wants to run</sub></td><td><img src="docs/needs-you.png" alt="Needs you: Bash npm test, with Deny and Allow"></td></tr>
-  <tr><td><b>Hold to allow</b><br><sub>the 8 segments fill, then it allows</sub></td><td><img src="docs/hold-to-allow.png" alt="Holding Allow: five of eight segments green"></td></tr>
-  <tr><td><b>Too long to judge</b><br><sub>no Allow on the bar, read it in Claude</sub></td><td><img src="docs/open-in-claude.png" alt="A long chained git command: Deny or Open in Claude"></td></tr>
-  <tr><td><b>Done!</b><br><sub>confetti, then a flag</sub></td><td><img src="docs/done.png" alt="Done! Finished in 3m 12s, with confetti"></td></tr>
-  <tr><td><b>Details</b><br><sub>tap the words</sub></td><td><img src="docs/details.png" alt="Model Opus 5.5 high, context 84k of 200k, 5-hour and weekly usage, project"></td></tr>
-  <tr><td><b>Paused</b><br><sub>Spotify or Music</sub></td><td><img src="docs/paused.png" alt="Music paused: grey note and play button"></td></tr>
-  <tr><td><b>No player open</b><br><sub>just the calm bar</sub></td><td><img src="docs/no-music.png" alt="No music: only brightness and volume on the right"></td></tr>
-  <tr><td><b>Screen off</b><br><sub>the moon means brightness 0</sub></td><td><img src="docs/screen-off.png" alt="Brightness at zero: a moon instead of the sun"></td></tr>
-  <tr><td><b>Muted</b></td><td><img src="docs/muted.png" alt="Muted speaker"></td></tr>
-</table>
+#### Claude's side
+
+**Ready**: waiting for your prompt
+<img src="docs/gallery/ready.png" alt="Ready: waiting for your prompt" width="100%">
+
+**Working**: a new Claude word every few seconds, what it's doing, for how long
+<img src="docs/gallery/working.png" alt="Hustling... Editing files 2m 14s" width="100%">
+
+**Needs you**: what Claude wants to run
+<img src="docs/gallery/needs-you.png" alt="Needs you: Bash npm test" width="100%">
+
+**Done!**: confetti, then a flag
+<img src="docs/gallery/done.png" alt="Done! Finished in 3m 12s, with confetti" width="100%">
+
+**Details**: tap the words for model, context and plan usage
+<img src="docs/gallery/details.png" alt="Model Opus 5.5 high, context 84k of 200k, 5-hour and weekly usage, project" width="100%">
+
+#### Answering Claude
+
+**✗ Deny or ✓ Allow** right on the bar
+<img src="docs/gallery/deny-allow-right.png" alt="Bash: Deny and Allow with an empty 8-segment meter" width="100%">
+
+**Hold to allow**: the 8 segments fill green, then it allows
+<img src="docs/gallery/hold-to-allow-right.png" alt="Holding Allow: five of eight segments green" width="100%">
+
+**Too long to judge on the bar**: Deny, or read it in Claude
+<img src="docs/gallery/open-in-claude-right.png" alt="Deny or Open in Claude for a long chained command" width="100%">
+
+#### Music, brightness, volume
+
+**Playing**: the note bobs, ⏮ ⏸ ⏭
+<img src="docs/gallery/music-right.png" alt="Midnight Drive by Lofi Beats playing, with brightness and volume" width="100%">
+
+**Paused**
+<img src="docs/gallery/paused-right.png" alt="Music paused: grey note and play button" width="100%">
+
+**No player open**: just brightness and volume
+<img src="docs/gallery/no-music-right.png" alt="No music: only brightness and volume" width="100%">
+
+**Screen off**: the moon means brightness 0
+<img src="docs/gallery/screen-off-right.png" alt="Brightness at zero: a moon instead of the sun" width="100%">
+
+**Muted**
+<img src="docs/gallery/muted-right.png" alt="Muted speaker" width="100%">
 
 <br>
 
