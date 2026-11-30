@@ -163,15 +163,34 @@ enum ModelCaps {
         return ["opus-5", "opus-4-8", "fable-5-2", "mythos-5-2"].contains { id.contains($0) } || id == "opus"
     }
 
-    /// Effort levels, with "ultracode" added where xhigh exists.
+    /// Effort levels, with "ultracode" added where xhigh exists. A model Claude's catalog lists is taken as
+    /// listed (no levels = no effort, like Haiku 4.5); only an unknown one is guessed from its version.
     static func efforts(_ idOrFamily: String) -> [String] {
-        var levels = entry(idOrFamily)?.efforts ?? []
-        if levels.isEmpty {
+        var levels: [String]
+        if let e = entry(idOrFamily) {
+            levels = e.efforts
+        } else {
             let id = idOrFamily.lowercased()
-            let xhigh = id.range(of: "-5") != nil || ["opus-4-7", "opus-4-8", "haiku", "sonnet", "opus", "fable"].contains(id) || id.contains("opus-4-7") || id.contains("opus-4-8")
-            levels = xhigh ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high", "max"]
+            let fam = ModelCatalog.family(of: id) ?? id
+            let v = ModelCatalog.version(of: id)
+            let five = ModelCatalog.order.contains(id) || (v.first ?? 0) >= 5 || id.contains("opus-4-7") || id.contains("opus-4-8")
+            if five { levels = ["low", "medium", "high", "xhigh", "max"] }
+            else if fam == "haiku" { levels = [] }
+            else { levels = ["low", "medium", "high", "max"] }
         }
         return levels.contains("xhigh") ? levels + ["ultracode"] : levels
+    }
+
+    /// The level to use on a model: the one asked for if it has it, else the nearest one below
+    /// (ultracode falls back to xhigh, not max). nil if the model has no effort levels.
+    static func nearest(_ effort: String?, for idOrFamily: String) -> String? {
+        let have = efforts(idOrFamily)
+        guard let effort, !have.isEmpty else { return nil }
+        if have.contains(effort) { return effort }
+        let ladder = ["low", "medium", "high", "xhigh", "max"]
+        let start = ladder.firstIndex(of: effort == "ultracode" ? "xhigh" : effort) ?? 2
+        for i in stride(from: start, through: 0, by: -1) where have.contains(ladder[i]) { return ladder[i] }
+        return have.first { $0 != "ultracode" }
     }
 
     static func ultracode(_ idOrFamily: String) -> Bool { efforts(idOrFamily).contains("ultracode") }
@@ -229,6 +248,9 @@ enum ModelCatalog {
         knownIDs().filter { parse($0)?.family == family }.max { (parse($0)?.version ?? []).lexicographicallyPrecedes(parse($1)?.version ?? []) }
     }
 
+    /// "claude-opus-4-8" → [4, 8]; [] for an alias.
+    static func version(of id: String) -> [Int] { id.hasPrefix("claude-") ? (parse(id)?.version ?? []) : [] }
+
     static func family(of id: String) -> String? {
         if let f = parse(id)?.family { return f }
         return order.first { id.lowercased().contains($0) }
@@ -256,17 +278,38 @@ enum PickerRenderer {
     /// Where the options (or the slider) start: after the mascot and the Back button.
     static func contentX(_ bounds: CGRect) -> CGFloat { bounds.minX + 50 + backWidth + 12 }
 
-    /// "‹ Back   Opus  Sonnet  Haiku  Fable": picking only previews (the chosen one is orange and underlined,
-    /// Clawd tries on its outfit); Back sends it. The model the chat uses now keeps a small dot.
-    /// Returns the tap areas: "back", then each option (or "track" for the effort slider).
+    /// The FAST switch at the right end of the effort screen, and the room it takes from the slider.
+    static let fastWidth = DetailsRenderer.pillWidth("FAST", glyph: true)
+    static let fastReserve = fastWidth + 18
+
+    /// "‹ Back   Haiku  Sonnet  Opus  Fable": picking only previews (the chosen one is orange and underlined,
+    /// Clawd tries on its outfit). The model the chat uses now keeps a small dot.
+    /// The effort screen: the slider up to ultracode, and FAST beside it (`fast` nil = the model has no fast mode;
+    /// `fastMark`: a change waiting to be sent).
+    /// Returns the tap areas: "back", then each option (or "track" and "fast" on the effort screen).
     @discardableResult
     static func draw(_ c: CGContext, bounds: CGRect, picker: Picker, current: String?, chosen: String?, pressed: String?,
-                     effortIndex: Int? = nil, sliding: Bool = false) -> [(String, CGRect)] {
+                     effortIndex: Int? = nil, sliding: Bool = false, fast: Bool? = nil, fastMark: Bool = false,
+                     now: Double = CACurrentMediaTime()) -> [(String, CGRect)] {
         var hits = [("back", backButton(c, bounds, pressed: pressed == "back"))]
         if picker == .effort {
-            let now = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }   // "ultracode" counts as the last stop
-            EffortSlider.draw(c, bounds: bounds, index: effortIndex ?? now, sliding: sliding)
+            EffortSlider.reserveRight = fast == nil ? 0 : fastReserve
+            let cur = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }   // "ultracode" counts as the last stop
+            EffortSlider.draw(c, bounds: bounds, index: effortIndex ?? cur, sliding: sliding)
             hits.append(("track", EffortSlider.track(in: bounds)))
+            if let fast {
+                let x = bounds.maxX - 4 - fastWidth
+                // A thin divider between the slider and the switch.
+                c.setFillColor(CGColor(gray: 1, alpha: 0.15))
+                c.fill(CGRect(x: x - 9, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
+                let r = DetailsRenderer.pill(c, key: "fast", text: "FAST", on: fast, x: x, w: fastWidth, bounds: bounds,
+                                             glyph: Icons.bolt, flow: false, now: now)
+                if fastMark {   // the same small orange dot as in the details
+                    c.setFillColor(clay)
+                    c.fill(CGRect(x: r.maxX - 4 - 7, y: r.minY + 8 + 2, width: 4, height: 4))
+                }
+                hits.append(("fast", CGRect(x: x - 6, y: bounds.minY, width: bounds.maxX - x + 6, height: bounds.height)))
+            }
             return hits
         }
         var x = contentX(bounds)
@@ -322,6 +365,8 @@ enum EffortSlider {
     static let ultra = 5
     /// Off for models that can't do ultracode: the slider then ends at max.
     static var ultraAllowed = true
+    /// Room kept free at the right end (for the FAST switch).
+    static var reserveRight: CGFloat = 0
     static var count: Int { ultraAllowed ? levels.count : ultra }
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let nameFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
@@ -342,7 +387,7 @@ enum EffortSlider {
     /// The track's area (for touches), right of the EFFORT label.
     static func track(in bounds: CGRect) -> CGRect {
         let x0 = PickerRenderer.contentX(bounds) + 4
-        return CGRect(x: x0, y: bounds.minY, width: max(200, bounds.maxX - 30 - x0), height: bounds.height)
+        return CGRect(x: x0, y: bounds.minY, width: max(200, bounds.maxX - 30 - reserveRight - x0), height: bounds.height)
     }
 
     /// Stops: low … max evenly, ultracode one step further plus a small gap.
@@ -404,7 +449,7 @@ enum EffortSlider {
             }
             let sz = s.size()
             var x = stopX(k, t) - sz.width / 2
-            x = min(max(x, t.minX - 6), bounds.maxX - 2 - sz.width)
+            x = min(max(x, t.minX - 6), bounds.maxX - 2 - reserveRight - sz.width)
             s.draw(at: NSPoint(x: x, y: bounds.maxY - sz.height - 0.5))
         }
 

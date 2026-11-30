@@ -152,11 +152,11 @@ enum DetailsRenderer {
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
-    /// `ultra` / `fast`: whether those two switches (drawn at the right end) are on.
-    /// `showUltra` / `showFast`: only for models that can do them. `marks`: keys with a change waiting to be sent
-    /// ("model", "context", "ultra", "fast"), each gets a small orange dot.
+    /// Calm on purpose: no switches here. Ultracode shows in the MODEL label (its letters flowing), fast mode
+    /// as a small gold bolt after the model's name; both are set where the effort is (hold MODEL).
+    /// `marks`: keys with a change waiting to be sent ("model", "context"), each gets a small orange dot.
     static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?,
-                     ultra: Bool = false, fast: Bool = false, showUltra: Bool = true, showFast: Bool = true,
+                     ultra: Bool = false, fast: Bool = false,
                      marks: Set<String> = [], now: Double = CACurrentMediaTime()) {
         lastRects = [:]
         var x = bounds.minX + 54
@@ -165,13 +165,11 @@ enum DetailsRenderer {
                  at: NSPoint(x: x, y: bounds.midY - 8))
             return
         }
-        // The two switches take the right end of the bar; the chips share what's left.
-        let fastW = showFast ? pillWidth("FAST", glyph: true) : 0, ultraW = showUltra ? pillWidth("ULTRA", glyph: false) : 0
-        let reserved = fastW + ultraW + (showFast && showUltra ? 8 : 0) + (showFast || showUltra ? 14 : 0)
-        let chipsMaxX = bounds.maxX - reserved
+        let chipsMaxX = bounds.maxX
         var first = true
         func chip(_ label: String, _ value: String, gauge pct: Double? = nil, gaugeWidth: CGFloat = 32,
-                  joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude, key: String? = nil) {
+                  joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude, key: String? = nil,
+                  flowFrom: Int? = nil, bolt: Bool = false) {
             let room = min(maxWidth, chipsMaxX - 4 - x - (first ? 0 : joined ? 14 : 17))
             guard room > (pct == nil ? 24 : gaugeWidth + 6 + width(value, valueFont)) else { return }
             if joined && !first {   // same group as the previous one: no divider
@@ -183,15 +181,33 @@ enum DetailsRenderer {
             }
             first = false
             let vx = x + (pct == nil ? 0 : gaugeWidth + 6)
-            text(label, labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
+            if let flowFrom {   // "MODEL · ULTRACODE": the level's letters flow like on the slider
+                let s = NSMutableAttributedString(string: label, attributes: [.font: labelFont, .foregroundColor: NSColor(white: 1, alpha: 0.45)])
+                for j in flowFrom..<label.count {
+                    s.addAttribute(.foregroundColor, value: EffortSlider.flowColor(Double(j - flowFrom) * 0.07 - now * 0.35),
+                                   range: NSRange(location: j, length: 1))
+                }
+                s.draw(at: NSPoint(x: x, y: bounds.minY + 1))
+            } else {
+                text(label, labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
+            }
             if let pct { gauge(c, x: x, y: bounds.minY + 18, pct: pct, width: gaugeWidth) }
-            text(value, valueFont, .white, at: NSPoint(x: vx, y: bounds.minY + 13), maxWidth: room - (vx - x))
-            let w = min(room, ceil(max(width(label, labelFont), vx - x + width(value, valueFont))))
+            let boltW: CGFloat = bolt ? 11 : 0
+            text(value, valueFont, .white, at: NSPoint(x: vx, y: bounds.minY + 13), maxWidth: room - (vx - x) - boltW)
+            let valueW = min(width(value, valueFont), room - (vx - x) - boltW)
+            if bolt {   // fast mode is on
+                Icons.draw(c, Icons.bolt, center: CGPoint(x: vx + ceil(valueW) + 7, y: bounds.minY + 21), px: 1.6, color: Self.gold.cgColor)
+            }
+            let w = min(room, ceil(max(width(label, labelFont), vx - x + valueW + boltW)))
             if let key { lastRects[key] = CGRect(x: x - 6, y: bounds.minY, width: w + 12, height: bounds.height) }
             x += w
         }
 
-        if !d.model.isEmpty { chip(d.effort.isEmpty ? "MODEL" : "MODEL · \(d.effort.uppercased())", d.modelName, maxWidth: 110, key: "model") }
+        if !d.model.isEmpty {
+            let effort = ultra ? "ultracode" : d.effort
+            let label = effort.isEmpty ? "MODEL" : "MODEL · \(effort.uppercased())"
+            chip(label, d.modelName, maxWidth: 130, key: "model", flowFrom: ultra ? 8 : nil, bolt: fast)
+        }
         if d.contextTokens > 0 {
             if let limit = l?.contextLimit {
                 chip("CONTEXT", "\(compactTokens(d.contextTokens))/\(compactTokens(limit))",
@@ -210,33 +226,24 @@ enum DetailsRenderer {
         if let used = l?.week, let reset = l?.weekReset { limit("WEEK", used, reset, joined: l?.fiveHour != nil) }
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
 
-        // ULTRA (its letters flow through warm colours when on) and FAST (gold bolt when on).
-        var px = bounds.maxX - 4
-        if showFast {
-            px -= fastW
-            pill(c, key: "fast", text: "FAST", on: fast, x: px, w: fastW, bounds: bounds, glyph: Icons.bolt, flow: false, now: now)
-            px -= 8
-        }
-        if showUltra {
-            px -= ultraW
-            pill(c, key: "ultra", text: "ULTRA", on: ultra, x: px, w: ultraW, bounds: bounds, glyph: nil, flow: true, now: now)
-        }
         // A small orange dot on each change that is waiting to be sent (when the details close).
         c.setFillColor(CGColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1))
         for key in marks {
             guard let r = lastRects[key] else { continue }
-            let inner = key == "ultra" || key == "fast" ? r.insetBy(dx: 4, dy: 8) : r.insetBy(dx: 6, dy: 0)
-            c.fill(CGRect(x: inner.maxX - 5, y: inner.minY + 2, width: 4, height: 4))
+            c.fill(CGRect(x: r.maxX - 4, y: r.minY + 4, width: 4, height: 4))   // just right of the chip, clear of its text
         }
     }
 
+    static let gold = NSColor(srgbRed: 0xF2 / 255, green: 0xC1 / 255, blue: 0x4E / 255, alpha: 1)
     private static let pillFont = NSFont.systemFont(ofSize: 10, weight: .bold)
-    private static func pillWidth(_ text: String, glyph: Bool) -> CGFloat { ceil(width(text, pillFont)) + 20 + (glyph ? 11 : 0) }
+    static func pillWidth(_ text: String, glyph: Bool) -> CGFloat { ceil(width(text, pillFont)) + 20 + (glyph ? 11 : 0) }
 
-    private static func pill(_ c: CGContext, key: String, text: String, on: Bool, x: CGFloat, w: CGFloat, bounds: CGRect,
-                             glyph: [String]?, flow: Bool, now: Double) {
+    /// A small switch: grey when off; when on, gold (FAST) or flowing warm colours (ultracode).
+    /// Its tap area goes into `lastRects[key]` and is returned.
+    @discardableResult
+    static func pill(_ c: CGContext, key: String, text: String, on: Bool, x: CGFloat, w: CGFloat, bounds: CGRect,
+                             glyph: [String]?, flow: Bool, now: Double) -> CGRect {
         let r = CGRect(x: x, y: bounds.midY - 11, width: w, height: 22)
-        let gold = NSColor(srgbRed: 0xF2 / 255, green: 0xC1 / 255, blue: 0x4E / 255, alpha: 1)
         let plate: CGColor = !on ? CGColor(gray: 1, alpha: 0.09) : flow ? EffortSlider.flowColor(-now * 0.35, alpha: 0.2).cgColor : gold.withAlphaComponent(0.2).cgColor
         c.setFillColor(plate)
         c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
@@ -261,6 +268,7 @@ enum DetailsRenderer {
         }
         s.draw(at: NSPoint(x: tx, y: r.midY - s.size().height / 2))
         lastRects[key] = r.insetBy(dx: -4, dy: -8)
+        return lastRects[key]!
     }
 
     private static func width(_ s: String, _ f: NSFont) -> CGFloat {

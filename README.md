@@ -28,7 +28,7 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
-- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**. *Back* sends your choice. Two switches, **ULTRA** and **FAST**, sit right next to Context and Project.
+- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**, with a **FAST** switch right beside it. Everything goes out together when you close the details.
 - 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
@@ -85,13 +85,21 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 **Tap Model**: the model picker. Tapping a model only previews it, Clawd tries on its outfit
 <img src="docs/gallery/model-preview.png" alt="Sonnet chosen (orange, underlined), Clawd wearing the beret; a dot under Opus, the model in use; a Back button" width="100%">
 
-**Hold Model** (or hold a model in the picker): the effort slider, low to max, and then **ultracode**
-<img src="docs/gallery/effort-picker.png" alt="Effort slider set to high, with a Back button" width="100%">
+**Hold Model** (or hold a model in the picker, say Fable): that model's own screen. The effort slider, low to max, then
+**ultracode**, and the **FAST** switch beside it
+<img src="docs/gallery/effort-picker.png" alt="Effort slider set to high, a Back button, and a FAST switch that is off" width="100%">
 <img src="docs/gallery/effort-ultracode.png" alt="Effort slider on ultracode, its letters in flowing warm colours" width="100%">
+<img src="docs/gallery/effort-fast.png" alt="Effort xhigh with FAST switched on: a gold bolt and a small orange dot for the waiting change" width="100%">
 
-Nothing is sent while you choose: model, effort, ULTRA and FAST are collected (a small orange dot marks each change, Clawd already
-wears the new hat) and go out **together, once, when the details close**, only what really changed. **‹ Back** returns to the details.
+**Only what the model can do**: FAST only on models with fast mode (Opus 5.5, Fable 5.2), the slider reaches ultracode only where
+the model has xhigh effort, read from the model list Claude Code keeps on your Mac. Sonnet gets no FAST switch
+<img src="docs/gallery/effort-sonnet.png" alt="Sonnet 5.5 (beret): effort slider up to ultracode, no FAST switch" width="100%">
+
+Nothing is sent while you choose: model, effort and FAST are collected (a small orange dot marks each change, Clawd already
+wears the new hat) and go out **together, once, when you close the details** with a tap beside them (or on Clawd), only what really
+changed. If they just time out, nothing is sent. **‹ Back** returns to the details.
 A model that can't do fast mode or ultracode gets them switched off first, so Claude never answers *unsupported model*.
+They only go to the chat you opened the details for: if another chat is open in Claude by then, nothing is typed.
 
 #### Several chats
 
@@ -104,12 +112,8 @@ always comes first.
 Tap one and the bar shows that chat.
 <img src="docs/gallery/chats.png" alt="Three little Clawds: Mac setup working (crown), Website redesign needs you (wizard hat), Quick fix idle (sprout)" width="100%">
 
-**ULTRA and FAST only where they work**: FAST on models with fast mode (Opus 5.5, Fable 5.2), ULTRA where the model has xhigh effort, read from the model list Claude Code keeps on your Mac
-<img src="docs/gallery/details-sonnet.png" alt="Sonnet 5.5 details: ULTRA, but no FAST" width="100%">
-
-**ULTRA and FAST** switches, next to Context and Project. ULTRA (its letters flow through warm colours when on) is `ultracode`, FAST is fast mode
-<img src="docs/gallery/details.png" alt="Details with ULTRA and FAST switched off" width="100%">
-<img src="docs/gallery/details-ultra.png" alt="Details with ULTRA (flowing colours) and FAST (gold bolt) switched on" width="100%">
+**The details stay calm**: no switches there. Ultracode shows in the MODEL label (its letters flowing), fast mode as a small gold bolt after the model's name
+<img src="docs/gallery/details-ultra.png" alt="MODEL · ULTRACODE in flowing colours, Opus 5.5 with a gold bolt, context and project" width="100%">
 
 **Tap Context**: `/compact`, and the bar confirms it
 <img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
@@ -137,16 +141,16 @@ Tap one and the bar shows that chat.
 
 | Touch | What happens |
 |---|---|
-| **Tap the bar** | Details: model and effort, context, plan usage, project and branch, ULTRA, FAST (15 s) |
+| **Tap the bar** | Details: model and effort (⚡ when fast mode is on), context, plan usage, project and branch (15 s) |
 | **Hold Clawd** | Every running chat as a little Clawd in its model's hat (with 2 or more chats); tap one to show it |
 | **Tap +N** | The same overview of the other chats |
 | **Details → tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
 | **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
-| **Details → tap ULTRA** | Ultracode on (`/effort ultracode`); tap again to go back to `xhigh` |
-| **Details → tap FAST** | Fast mode on / off (`/fast on`, `/fast off`) |
 | **Details → tap Model** | Model picker: Haiku, Sonnet, Opus, Fable (small to big, with the newest version Claude knows); tap one to preview it |
-| **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode (holding a model in the picker opens it too) |
-| **‹ Back** | Back to the details. Your choices go out together when the details close |
+| **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode, and FAST beside it (holding a model in the picker opens it too) |
+| **Effort screen → tap FAST** | Fast mode on / off (`/fast on`, `/fast off`), only on models that have it |
+| **Tap beside the details** | Close them and send what you changed. If they just time out, nothing is sent |
+| **‹ Back** | Back to the details. Your choices go out together when you close the details |
 | **Deny** (grey) | Tap: Claude gets a no |
 | **Allow** (orange) | Hold until the light band has filled it (0.6 s). A quick brush never approves anything |
 | **Slide on ☀ or 🔊** | Set brightness or volume, like a trackpad: no jump where your finger lands |
@@ -176,14 +180,15 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 ## Steer the chat from the Touch Bar
 
 Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to choose a model, or hold
-**Model** for the effort slider (up to `ultracode`). Everything you change goes out together when the details close. **ULTRA** and **FAST** switch ultracode and
-fast mode (shown only for models that have them). Touchbar Claude types the command into the Claude chat in front (the desktop
-app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it.
+**Model** for the effort slider (up to `ultracode`) with the **FAST** switch beside it (shown only for models that have fast mode).
+Everything you change goes out together when you close the details (a tap beside them). Touchbar Claude types the commands into that chat (the desktop
+app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it. It stops instead when another chat is
+open, when something is already written in the message box, or when Claude is asking you something.
 
 - The model list is Haiku, Sonnet, Opus, Fable, each with the newest version Claude knows on your Mac (read from
   the model list Claude Code keeps in `~/.claude/cache/model-catalog` and the models your chats use), and any new model family shows up after Fable by itself.
   Picking sends `/model opus` and so on, which Claude Code resolves to the latest.
-- FAST follows what your replies say (they carry `speed`). ULTRA follows the chat's own settings in the Claude app; for
+- FAST follows what your replies say (they carry `speed`). Ultracode follows the chat's own settings in the Claude app; for
   terminal sessions it shows what this bar last set. Ultracode also needs dynamic workflows on your account (off by
   default on the Pro plan); if they're off, Claude refuses it and the bar can't tell.
 - macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*

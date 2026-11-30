@@ -841,6 +841,7 @@ enum Renderer {
         guard let plus else { return }
         let px = maxX - plus.size().width - 2
         plus.draw(at: NSPoint(x: px, y: bounds.midY - plus.size().height / 2))
-        othersRect = CGRect(x: maxX - max(32, plusW + 8), y: bounds.minY, width: max(32, plusW + 8), height: bounds.height)
+        let hitX = maxX - max(32, plusW + 8)   // to the bar's edge: fingers aim for the edge
+        othersRect = CGRect(x: hitX, y: bounds.minY, width: bounds.maxX - hitX, height: bounds.height)
     }
 }

@@ -66,13 +66,17 @@ enum DocRenderer {
                  limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), outfit: .sonnet),
             Shot(name: "details-pending", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh", contextTokens: 84_000, project: "my-app", branch: "main"),
-                 limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true, marks: ["ultra", "fast"]),
+                 limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true, marks: ["model"]),
             Shot(name: "model-picker", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model),
             Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .effort),
             Shot(name: "effort-ultracode", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "ultracode"), picker: .effort),
+            Shot(name: "effort-fast", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh"), picker: .effort, fast: true, marks: ["fast"]),
+            Shot(name: "effort-sonnet", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-sonnet-5-5", effort: "high"), picker: .effort, outfit: .sonnet),
             Shot(name: "model-preview", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model, outfit: .sonnet, chosen: "sonnet"),
             Shot(name: "sessions", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s · my-app",
@@ -155,11 +159,13 @@ enum DocRenderer {
             _ = SessionsRenderer.draw(ctx, bounds: b, items: chats, now: 2.0)
         } else if let p = s.picker {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
-            PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil)
+            let model = s.details?.model ?? ""
+            EffortSlider.ultraAllowed = ModelCaps.ultracode(model)
+            PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil,
+                                fast: ModelCaps.fast(model) ? s.fast : nil, fastMark: s.marks.contains("fast"), now: 1.6)
         } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
             DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits, ultra: s.ultra, fast: s.fast,
-                                 showUltra: ModelCaps.ultracode(d.model) || s.ultra, showFast: ModelCaps.fast(d.model) || s.fast,
                                  marks: s.marks, now: 1.6)
         } else {
             Renderer.draw(ctx, bounds: b, scene: s.scene, compact: false)

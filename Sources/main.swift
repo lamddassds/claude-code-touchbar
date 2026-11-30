@@ -203,8 +203,12 @@ final class StatusModel {
         }
     }
 
+    /// While the details are open the bar stays on the chat they're about: the changes you collect are for it.
+    var holdFocus: String?
+
     /// The session the bar is currently about.
     var focusSession: Session? {
+        if let h = holdFocus, let s = sessions.first(where: { $0.id == h }) { return s }
         if mood != .waiting, let p = pinnedSession { return p }
         let group: [Session]
         switch mood {
@@ -221,9 +225,13 @@ final class StatusModel {
     func chats() -> [ChatItem] {
         let now = Date().timeIntervalSince1970
         let shown = focusSession?.id
-        return sessions.filter { x in
-            Self.mood(of: x) != .idle || now - x.updated < 30 * 60
-        }.sorted { lastUsed($0) > lastUsed($1) }.prefix(6).map { x in
+        var list = Array(sessions.filter { x in
+            x.id == shown || Self.mood(of: x) != .idle || now - max(x.updated, lastUsed(x)) < 30 * 60
+        }.sorted { lastUsed($0) > lastUsed($1) }.prefix(6))
+        if let shown, !list.contains(where: { $0.id == shown }), let s = sessions.first(where: { $0.id == shown }) {
+            list[list.count - 1] = s   // the chat on the bar is always in the overview
+        }
+        return list.map { x in
             let desk = DesktopChats.info(x.id)
             let brief = chatBrief(x.id)
             let title = (desk?.title).flatMap { $0.isEmpty ? nil : $0 } ?? (brief.project.isEmpty ? "Chat" : brief.project)
@@ -232,17 +240,30 @@ final class StatusModel {
         }
     }
 
-    /// A chat's model (from the end of its transcript) and project, cached for a couple of seconds.
+    /// A chat's model (from the end of its transcript) and project, refreshed every couple of seconds.
+    /// The transcripts are read off the main thread: the first look at a long chat can take a moment.
     private var briefs: [String: (at: Double, model: String, project: String)] = [:]
+    private var briefsLoading: Set<String> = []
+    private let briefReader = TranscriptReader()   // only used on briefQueue
+    private let briefQueue = DispatchQueue(label: "touchbarclaude.briefs", qos: .utility)
     private func chatBrief(_ sid: String) -> (model: String, project: String) {
         let now = CACurrentMediaTime()
-        if let b = briefs[sid], now - b.at < 2 { return (b.model, b.project) }
-        let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
-        let lines = (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n") ?? []
-        let model = lines.first.flatMap { $0.isEmpty ? nil : reader.details(transcript: $0)?.model } ?? ""
-        let project = lines.count > 5 ? lines[4] : lines.count > 1 ? (lines[1] as NSString).lastPathComponent : ""
-        briefs[sid] = (now, model, project)
-        return (model, project)
+        let b = briefs[sid]
+        if (b == nil || now - b!.at >= 2), !briefsLoading.contains(sid) {
+            briefsLoading.insert(sid)
+            let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
+            briefQueue.async { [weak self] in
+                guard let self else { return }
+                let lines = (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n") ?? []
+                let model = lines.first.flatMap { $0.isEmpty ? nil : self.briefReader.details(transcript: $0)?.model } ?? ""
+                let project = lines.count > 5 ? lines[4] : lines.count > 1 ? (lines[1] as NSString).lastPathComponent : ""
+                DispatchQueue.main.async {
+                    self.briefs[sid] = (CACurrentMediaTime(), model, project)
+                    self.briefsLoading.remove(sid)
+                }
+            }
+        }
+        return (b?.model ?? "", b?.project ?? "")
     }
 
     func detailInfo() -> (SessionDetails?, Limits?) {
@@ -270,8 +291,22 @@ final class StatusModel {
 
     /// Brings the app running the focus session to the front (Terminal, iTerm, VS Code, Claude...).
     func activateFocusApp() {
+        focusApp(for: focusSession?.id)?.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+    }
+
+    /// Whether `sid` is the chat typing would reach in `app`: in the Claude app the chat you opened last,
+    /// in a terminal or editor the app that runs it.
+    func isInFront(_ sid: String, app: NSRunningApplication) -> Bool {
+        if DesktopChats.info(sid, fresh: true) != nil {
+            return app.bundleIdentifier == ClaudeApps.desktop && DesktopChats.newestFocused() == sid
+        }
+        guard let owner = focusApp(for: sid) else { return ClaudeApps.isClaudeApp(app.bundleIdentifier) }
+        return owner.processIdentifier == app.processIdentifier
+    }
+
+    func focusApp(for sid: String?) -> NSRunningApplication? {
         var target: NSRunningApplication?
-        if let sid = focusSession?.id {
+        if let sid {
             let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
             let lines = (try? String(contentsOf: meta, encoding: .utf8))?
                 .components(separatedBy: "\n") ?? []
@@ -283,9 +318,9 @@ final class StatusModel {
             }
         }
         if target == nil {   // no session info: fall back to the Claude desktop app if it's open
-            target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").first
+            target = NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeApps.desktop).first
         }
-        target?.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        return target
     }
 
     private static func guiApp(above pid: pid_t) -> NSRunningApplication? {
@@ -313,8 +348,8 @@ final class StatusModel {
     private var ultraSet: [String: (on: Bool, at: Double)] = [:]
     private var fastSet: [String: (on: Bool, at: Double)] = [:]
 
-    func setUltra(_ on: Bool) { if let sid = focusSession?.id { ultraSet[sid] = (on, Date().timeIntervalSince1970) } }
-    func setFast(_ on: Bool) { if let sid = focusSession?.id { fastSet[sid] = (on, Date().timeIntervalSince1970) } }
+    func setUltra(_ on: Bool, for sid: String) { ultraSet[sid] = (on, Date().timeIntervalSince1970) }
+    func setFast(_ on: Bool, for sid: String) { fastSet[sid] = (on, Date().timeIntervalSince1970) }
 
     /// The Claude app keeps ultracode in the chat's settings; the bar's own memory bridges the moment until
     /// that file catches up, and stands in for terminal sessions.
@@ -443,7 +478,7 @@ final class MascotView: NSView {
     /// Full bar only: show model / context / usage instead of the status text.
     var detailsUntil: Double = 0
     var showingDetails: Bool { !compact && CACurrentMediaTime() < detailsUntil }
-    func toggleDetails() { detailsUntil = showingDetails ? 0 : CACurrentMediaTime() + 15 }
+    func toggleDetails() { if showingDetails { closeAndSend() } else { detailsUntil = CACurrentMediaTime() + 15 } }
 
     init(model: StatusModel, compact: Bool) {
         self.model = model
@@ -463,10 +498,15 @@ final class MascotView: NSView {
     }
 
     /// Effort slider: follow the finger; the level is chosen (not sent) when it lets go.
+    /// Only a slide that starts on the slider moves it (not one that starts on FAST or Back).
+    private var slideOnTrack = false
     @objc private func slid(_ g: NSPanGestureRecognizer) {
         guard !compact, showingPicker, picker == .effort else { return }
-        EffortSlider.ultraAllowed = ModelCaps.ultracode(targetModelID)
-        let i = EffortSlider.index(at: g.location(in: self).x, in: bounds)
+        layoutEffort()
+        let p = g.location(in: self)
+        if g.state == .began { slideOnTrack = EffortSlider.track(in: bounds).insetBy(dx: -8, dy: 0).contains(p) }
+        guard slideOnTrack else { return }
+        let i = EffortSlider.index(at: p.x, in: bounds)
         switch g.state {
         case .began, .changed: slidingEffort = i
         case .ended: slidingEffort = nil; setEffort(EffortSlider.levels[i])
@@ -492,7 +532,7 @@ final class MascotView: NSView {
     // what will change, Clawd already wears the new model's hat) and sent together, once, when the details close:
     // only what really changed, so switching FAST on and off again sends nothing. Back in a picker returns to the
     // details. Tap CONTEXT for /compact (sent last, after the rest). Hold Clawd: the overview of running chats.
-    var onCommands: (([String]) -> Void)?
+    var onCommands: (([String], String) -> Void)?
     private(set) var picker: Picker?
     private var pickerUntil: Double = 0
     private var pickerHits: [(String, CGRect)] = []
@@ -500,7 +540,9 @@ final class MascotView: NSView {
     private var slidingEffort: Int?
     var showingPicker: Bool { picker != nil && CACurrentMediaTime() < pickerUntil }
 
-    /// Changes waiting to be sent when the details close.
+    /// Your changes, waiting to be sent when you close the details. Only what you chose: what the model you
+    /// end up with can't do (fast mode, an effort level) is worked out from it when they're sent, so trying
+    /// another model and going back leaves nothing behind.
     struct Pending: Equatable {
         var model: String?, effort: String?, fast: Bool?
         var compact = false
@@ -508,6 +550,11 @@ final class MascotView: NSView {
     }
     private(set) var pending = Pending()
     private var wasOpen = false
+    /// Only a close you made sends (a tap beside the details, on Clawd, or on CONTEXT). When the details
+    /// just time out, what was collected is dropped: you may be typing somewhere by then.
+    private var sendOnClose = false
+    private var openFor: String?   // the chat the details were opened for
+    private func closeAndSend() { sendOnClose = true; detailsUntil = 0; closePicker() }
 
     private func keepOpen() { detailsUntil = max(detailsUntil, CACurrentMediaTime() + 15) }
     func openPicker(_ p: Picker) {
@@ -523,15 +570,32 @@ final class MascotView: NSView {
     private var nowFast: Bool { model.fastOn(model.detailInfo().0) }
     var targetModelID: String { pending.model.map { ModelCatalog.latestID($0) ?? $0 } ?? model.detailInfo().0?.model ?? "" }
     var targetFamily: String { ModelCatalog.family(of: targetModelID) ?? "" }
-    var targetEffort: String? { pending.effort ?? nowEffort }
-    var targetFast: Bool { pending.fast ?? nowFast }
+    /// The effort it will use: yours (or today's), moved down to the nearest level the model has.
+    var targetEffort: String? {
+        pending.effort == nil && pending.model == nil ? nowEffort : ModelCaps.nearest(pending.effort ?? nowEffort, for: targetModelID)
+    }
+    /// Fast mode stays only on a model that has it.
+    var targetFast: Bool {
+        pending.fast == nil && pending.model == nil ? nowFast : (pending.fast ?? nowFast) && ModelCaps.fast(targetModelID)
+    }
 
-    private func setModel(_ m: String) { pending.model = m == nowModel ? nil : m; dropUnsupported() }
-    private func setEffort(_ e: String) { pending.effort = e == nowEffort ? nil : e; dropUnsupported() }
-    private func toggleUltra() {
-        let back = Picker.effort.current(model.detailInfo().0).flatMap { $0 == "ultracode" ? nil : $0 } ?? "xhigh"
-        setEffort(targetEffort == "ultracode" ? back : "ultracode")
-        keepOpen()
+    private func setModel(_ m: String) { pending.model = m == nowModel ? nil : m }
+    /// The effort screen's shape for the model being set: ultracode at the end if it has it, FAST beside the
+    /// slider if it has fast mode.
+    private var effortShowsFast: Bool { ModelCaps.fast(targetModelID) }
+    private func layoutEffort() {
+        EffortSlider.ultraAllowed = ModelCaps.ultracode(targetModelID)
+        EffortSlider.reserveRight = effortShowsFast ? PickerRenderer.fastReserve : 0
+    }
+    private func setEffort(_ e: String) { pending.effort = e == nowEffort ? nil : e }
+    /// Hold MODEL: the effort slider, unless the model has no effort levels at all.
+    private func openEffort() {
+        if ModelCaps.efforts(targetModelID).isEmpty {
+            closePicker(); keepOpen()
+            model.show("This model has no effort levels")
+            return
+        }
+        openPicker(.effort)
     }
     private func toggleFast() {
         let t = !targetFast
@@ -539,36 +603,36 @@ final class MascotView: NSView {
         keepOpen()
     }
 
-    /// Moving to a model that can't do fast mode, ultracode or the chosen effort: plan switching those off
-    /// instead of sending something Claude answers with "unsupported model".
-    private func dropUnsupported() {
-        let id = targetModelID
-        if !ModelCaps.fast(id), targetFast { pending.fast = nowFast ? false : nil }
-        if let e = targetEffort, !ModelCaps.efforts(id).contains(e) {
-            let fallback = ModelCaps.efforts(id).last { $0 != "ultracode" } ?? "high"
-            pending.effort = fallback == nowEffort ? nil : fallback
-        }
-    }
-
-    /// Sends what changed, in an order that never asks a model for something it can't do:
-    /// fast off first, then the model, the effort, fast on, and /compact last.
-    private func commit() {
-        let p = pending
+    /// Sends what really changes, for the chat the details were opened for, in an order that never asks a
+    /// model for something it can't do: fast off first, then the model, the effort, fast on, /compact last.
+    private func commit(for sid: String?) {
+        let p = pending, fast = targetFast, effort = targetEffort, wasFast = nowFast, wasEffort = nowEffort
         pending = Pending()
-        guard !p.isEmpty else { return }
+        guard !p.isEmpty, let sid else { return }
         var cmds: [String] = []
-        if p.fast == false { cmds.append("/fast off") }
+        if wasFast && !fast { cmds.append("/fast off") }
         if let m = p.model { cmds.append("/model " + m) }
-        if let e = p.effort { cmds.append("/effort " + e) }
-        if p.fast == true { cmds.append("/fast on") }
+        if let e = effort, e != wasEffort { cmds.append("/effort " + e) }
+        if fast && !wasFast { cmds.append("/fast on") }
         if p.compact { cmds.append("/compact") }
-        onCommands?(cmds)
+        if !cmds.isEmpty { onCommands?(cmds, sid) }
     }
 
-    /// Called every frame: when the details (or a picker) just closed, send what's pending.
+    /// Called every frame. When the details open, the bar holds on to their chat; when they close, what's
+    /// pending is sent (if you closed them) or dropped (if they timed out).
     func tickClose() {
         let open = !compact && (showingDetails || showingPicker)
-        if wasOpen && !open { closePicker(); commit() }
+        if open && !wasOpen { openFor = model.focusSession?.id; model.holdFocus = openFor }
+        if wasOpen && !open {
+            closePicker()
+            if sendOnClose { commit(for: openFor) } else if !pending.isEmpty {
+                pending = Pending()
+                model.show("Timed out, nothing sent")
+            }
+            sendOnClose = false
+            openFor = nil
+            model.holdFocus = nil
+        }
         wasOpen = open
     }
 
@@ -602,8 +666,9 @@ final class MascotView: NSView {
             if let hit { pickerPressed = (hit, CACurrentMediaTime()) }
             switch hit {
             case "back"?: closePicker(); keepOpen(); return   // back to the details; nothing is sent yet
+            case "fast"?: toggleFast()
             case "track"?:
-                EffortSlider.ultraAllowed = ModelCaps.ultracode(targetModelID)
+                layoutEffort()
                 setEffort(EffortSlider.levels[EffortSlider.index(at: p.x, in: bounds)])
             case let value? where picker == .model: setModel(value)
             default: break
@@ -613,13 +678,13 @@ final class MascotView: NSView {
         }
         if showingDetails {
             switch detailsHit(p) {
-            case "context": pending.compact = true; detailsUntil = 0; return
+            case "context": pending.compact = true; closeAndSend(); return
             case "model": openPicker(.model); return
-            case "ultra": toggleUltra(); return
-            case "fast": toggleFast(); return
             default: break
             }
-            if p.x <= Self.mascotZone { onTap?() } else { detailsUntil = 0 }   // Clawd: go to Claude; elsewhere: close and send
+            // Clawd: go to the chat and send; anywhere else: close and send.
+            if p.x <= Self.mascotZone { onTap?() }
+            closeAndSend()
             return
         }
         if let r = Renderer.othersRect, r.contains(p) { openOverview(); return }   // "+N": the other chats
@@ -637,14 +702,14 @@ final class MascotView: NSView {
             // Hold a model: choose it and go on to its effort. (A slow slide on the slider is not a hold.)
             if picker == .model, let hit = pickerHit(p), hit != "back" {
                 setModel(hit)
-                openPicker(.effort)
+                openEffort()
             }
             return
         }
         if showingDetails {
             switch detailsHit(p) {
-            case "model": openPicker(.effort)
-            case "context": pending.compact = true; detailsUntil = 0
+            case "model": openEffort()
+            case "context": pending.compact = true; closeAndSend()
             default: break
             }
             return
@@ -671,29 +736,28 @@ final class MascotView: NSView {
         if let id = d?.model, !id.isEmpty { ModelCatalog.noteSeen(id) }
         // While you change things, Clawd already wears the hat of the model you're choosing.
         Renderer.outfit = Self.outfitsOn ? Outfit.forModel(open ? targetModelID : d?.model) : .none
-        EffortSlider.ultraAllowed = ModelCaps.ultracode(targetModelID)
+        layoutEffort()
         if picking, let picker {
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let pressed = pickerPressed.flatMap { now - $0.1 < 0.2 ? $0.0 : nil }
             let current = picker == .effort ? nowEffort : nowModel
             let chosenEffort = pending.effort.flatMap { EffortSlider.levels.firstIndex(of: $0) }
             pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: current, chosen: pending.model,
-                                             pressed: pressed, effortIndex: slidingEffort ?? chosenEffort, sliding: slidingEffort != nil)
+                                             pressed: pressed, effortIndex: slidingEffort ?? chosenEffort, sliding: slidingEffort != nil,
+                                             fast: effortShowsFast ? targetFast : nil, fastMark: targetFast != nowFast, now: now)
         } else if showingDetails {
             if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             // Show what it will be once sent; a dot marks each change that's waiting.
             var shown = d
+            let effort = targetEffort, was = nowEffort, effortChanged = effort != was
             if pending.model != nil { shown?.model = targetModelID }
-            if let e = pending.effort { shown?.effort = e == "ultracode" ? (d?.effort ?? "xhigh") : e }
+            if effortChanged, let e = effort { shown?.effort = e == "ultracode" ? (d?.effort ?? "xhigh") : e }
             var marks: Set<String> = []
-            if pending.model != nil || (pending.effort != nil && pending.effort != "ultracode" && nowEffort != "ultracode") { marks.insert("model") }
-            if pending.effort == "ultracode" || (pending.effort != nil && nowEffort == "ultracode") { marks.insert("ultra") }
-            if pending.fast != nil { marks.insert("fast") }
+            if pending.model != nil || effortChanged || targetFast != nowFast { marks.insert("model") }
             if pending.compact { marks.insert("context") }
             DetailsRenderer.draw(c, bounds: bounds, details: shown, limits: l, ultra: targetEffort == "ultracode", fast: targetFast,
-                                 showUltra: ModelCaps.ultracode(targetModelID) || targetEffort == "ultracode",
-                                 showFast: ModelCaps.fast(targetModelID) || targetFast, marks: marks)
+                                 marks: marks, now: now)
         } else {
             Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: compact)
         }
@@ -827,7 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self.model.answer(a, allow: allow)
         }
         controlsView.onOpenClaude = { [weak self] in self?.model.activateFocusApp() }
-        fullView.onCommands = { [weak self] cmds in self?.sendCommands(cmds) }
+        fullView.onCommands = { [weak self] cmds, sid in self?.sendCommands(cmds, for: sid) }
 
         bar = NSTouchBar()
         bar.delegate = self
@@ -890,12 +954,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// Types a slash command into the Claude chat in front and presses Return. Never while Claude is
     /// asking for permission (Return would answer it), and only into Claude or a terminal / editor.
     /// What the bar just set, so ULTRA and FAST light up right away.
-    private func remember(_ command: String) {
+    private func remember(_ command: String, for sid: String) {
         switch command {
-        case "/effort ultracode": model.setUltra(true)
-        case "/fast on": model.setFast(true)
-        case "/fast off": model.setFast(false)
-        default: if command.hasPrefix("/effort ") { model.setUltra(false) }
+        case "/effort ultracode": model.setUltra(true, for: sid)
+        case "/fast on": model.setFast(true, for: sid)
+        case "/fast off": model.setFast(false, for: sid)
+        default: if command.hasPrefix("/effort ") { model.setUltra(false, for: sid) }
         }
     }
 
@@ -904,53 +968,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if model.chats().count >= 2 { fullView.openOverview() } else { fullView.detailsUntil = CACurrentMediaTime() + 15 }
     }
 
-    /// Commands go out one at a time, each once the one before went through, however many taps queued them.
-    private var commandQueue: [String] = []
-    private var typing = false
-    func sendCommands(_ commands: [String]) {
-        commandQueue += commands
-        pumpCommands()
+    /// Commands go out in batches, one per close of the details. The chat's app is brought to the front once,
+    /// then they're typed one after another. If something isn't right (another chat in front, a draft in the
+    /// message box, a question waiting), the rest is dropped: a later command never lands without the one
+    /// it depends on.
+    private var batches: [(cmds: [String], sid: String)] = []
+    private var sending = false
+    func sendCommands(_ commands: [String], for sid: String) {
+        batches.append((commands, sid))
+        pumpBatches()
     }
-    private func pumpCommands() {
-        guard !typing, !commandQueue.isEmpty else { return }
-        typing = true
-        sendCommand(commandQueue.removeFirst())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            self?.typing = false
-            self?.pumpCommands()
+    private func pumpBatches() {
+        guard !sending, !batches.isEmpty else { return }
+        sending = true
+        let b = batches.removeFirst()
+        prepareToType(for: b.sid) { [weak self] front in
+            guard let self else { return }
+            guard let front else { self.batches.removeAll(); self.sending = false; return }
+            self.typeBatch(b.cmds, sid: b.sid, into: front) { self.sending = false; self.pumpBatches() }
         }
     }
 
-    func sendCommand(_ command: String) {
+    private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Touchbar Claude"
+
+    /// Checks it's safe, brings the chat's app to the front, and hands it over; nil (after saying why) if not.
+    private func prepareToType(for sid: String, _ done: @escaping (NSRunningApplication?) -> Void) {
         guard KeyTyper.trusted else {
             KeyTyper.askForPermission()
-            model.show("Allow Touchbar Claude in Accessibility first", for: 6)
-            return
+            model.show("Allow \(Self.appName) in Accessibility first", for: 6)
+            return done(nil)
         }
         guard model.asks.isEmpty, model.waiting.isEmpty else {
             NSSound.beep()
             model.show("Answer Claude's question first")
-            return
+            return done(nil)
         }
-        if !ClaudeApps.isClaudeApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) { model.activateFocusApp() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+        // Only ever type into Claude, a terminal or an editor.
+        let owner = model.focusApp(for: sid).flatMap { ClaudeApps.isClaudeApp($0.bundleIdentifier) ? $0 : nil }
+        if let owner, NSWorkspace.shared.frontmostApplication?.processIdentifier != owner.processIdentifier {
+            owner.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        }
+        waitForFront(owner, tries: 0) { [weak self] front in
             guard let self else { return }
-            guard let front = NSWorkspace.shared.frontmostApplication, ClaudeApps.isClaudeApp(front.bundleIdentifier) else {
+            guard let front else {
                 NSSound.beep()
                 self.model.show("Open your Claude chat first")
-                self.commandQueue.removeAll()
-                return
+                return done(nil)
             }
-            // Never type after a draft: the command would be sent as part of a message.
-            if let draft = KeyTyper.focusedText(of: front), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard self.model.isInFront(sid, app: front) else {
                 NSSound.beep()
-                self.model.show("Message box isn't empty, nothing sent", for: 5)
-                self.commandQueue.removeAll()
-                return
+                self.model.show("Open this chat in Claude first", for: 5)
+                return done(nil)
             }
-            KeyTyper.afterModifiersUp { KeyTyper.type(command, pressReturn: true) }
-            self.model.show("Sent \(command)")
-            self.remember(command)
+            done(front)
+        }
+    }
+
+    /// Waits up to 2.5 s for the chat's app (or, not knowing it, any Claude app) to be in front: switching
+    /// from another desktop Space can be slow. Gives it a moment more to take keys after it came forward.
+    private func waitForFront(_ owner: NSRunningApplication?, tries: Int, _ done: @escaping (NSRunningApplication?) -> Void) {
+        let f = NSWorkspace.shared.frontmostApplication
+        let ok = f.map { app in owner.map { $0.processIdentifier == app.processIdentifier } ?? ClaudeApps.isClaudeApp(app.bundleIdentifier) } ?? false
+        if ok, tries == 0 { return done(f) }
+        if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(f) }; return }
+        if tries >= 10 { return done(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.waitForFront(owner, tries: tries + 1, done) }
+    }
+
+    /// Types the commands one by one, each with Return, checking before each that it's still safe.
+    private func typeBatch(_ cmds: [String], sid: String, into front: NSRunningApplication, _ done: @escaping () -> Void) {
+        guard let cmd = cmds.first else { return done() }
+        func stop(_ why: String) {
+            NSSound.beep()
+            model.show(why, for: 5)
+            batches.removeAll()
+            done()
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else {
+            return stop("Claude isn't in front anymore, nothing more sent")
+        }
+        guard model.asks.isEmpty, model.waiting.isEmpty else { return stop("Answer Claude's question first") }
+        // Never type after a draft: the command would be sent as part of a message.
+        if let draft = KeyTyper.focusedText(of: front), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return stop("Message box isn't empty, nothing sent")
+        }
+        KeyTyper.afterModifiersUp { KeyTyper.type(cmd, pressReturn: true) }
+        model.show("Sent \(cmd)")
+        remember(cmd, for: sid)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            self?.typeBatch(Array(cmds.dropFirst()), sid: sid, into: front, done)
         }
     }
 
@@ -1098,6 +1204,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
 // `TouchbarClaude --version` style CLI flags are not needed; just run the app.
 // `TouchbarClaude --render <folder>`: draw every state into PNGs (README pictures), then quit.
+if CommandLine.arguments.contains("--caps") {   // what the bar thinks each model can do (for checking)
+    for id in ["haiku", "sonnet", "opus", "fable", "claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8",
+               "claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"] {
+        print(id, "fast:", ModelCaps.fast(id), "efforts:", ModelCaps.efforts(id).joined(separator: ","),
+              "xhigh→", ModelCaps.nearest("xhigh", for: id) ?? "-", "ultracode→", ModelCaps.nearest("ultracode", for: id) ?? "-")
+    }
+    exit(0)
+}
 if let i = CommandLine.arguments.firstIndex(of: "--render-frames"), i + 1 < CommandLine.arguments.count {
     DocRenderer.runFrames(outDir: CommandLine.arguments[i + 1])
     exit(0)

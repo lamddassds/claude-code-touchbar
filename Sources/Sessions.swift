@@ -21,16 +21,35 @@ enum DesktopChats {
     private static let root = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
 
-    static func info(_ sessionId: String) -> Info? {
+    /// Re-read every 5 s off the main thread (it walks a folder of ~170 files), so drawing never waits on it.
+    /// `fresh`: read the files right now (before typing into a chat).
+    private static let queue = DispatchQueue(label: "touchbarclaude.desktopchats", qos: .utility)
+    private static var loading = false
+    static func info(_ sessionId: String, fresh: Bool = false) -> Info? {
         let now = CACurrentMediaTime()
-        if now - at > 5 { at = now; refresh() }
+        if fresh {
+            at = now
+            index = scan()
+        } else if now - at > 5, !loading {
+            at = now
+            loading = true
+            queue.async {
+                let next = scan()
+                DispatchQueue.main.async { index = next; loading = false }
+            }
+        }
         return index[sessionId]
     }
 
-    private static func refresh() {
+    /// The chat you opened last in the Claude app: the one its window shows.
+    static func newestFocused() -> String? {
+        index.filter { !$0.value.archived }.max { $0.value.focusedAt < $1.value.focusedAt }?.key
+    }
+
+    private static func scan() -> [String: Info] {
         let fm = FileManager.default
         guard let walk = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
-                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
+                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [:] }
         let cutoff = Date().addingTimeInterval(-12 * 3600)   // the bar forgets sessions after 12 h anyway
         var next: [String: Info] = [:]
         for case let url as URL in walk where url.pathExtension == "json" && url.lastPathComponent.hasPrefix("local_") {
@@ -43,7 +62,7 @@ enum DesktopChats {
                              effort: string(head, "effort") ?? "", ultracode: bool(head, "ultracode"),
                              focusedAt: number(head, "lastFocusedAt") ?? 0, archived: bool(head, "isArchived") ?? false)
         }
-        index = next
+        return next
     }
 
     /// The first `"key":"value"` in the text, JSON-unescaped.
