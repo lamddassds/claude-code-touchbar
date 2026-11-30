@@ -3,7 +3,7 @@
 <p align="center">
   <b>Clawd lives on your MacBook Pro Touch Bar.</b><br>
   See what Claude Code is doing, answer its permission prompts with one finger,<br>
-  and control music, brightness and volume, all in the same quiet pixel style.
+  /compact, switch model or effort, and control music, brightness and volume, all in one quiet pixel style.
 </p>
 
 <p align="center">
@@ -27,7 +27,8 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 ## Why
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
-- ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → tap **Deny** or hold **Allow**.
+- ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
+- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to switch Opus / Sonnet / Haiku / Fable, hold it for the effort level.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
 
@@ -54,14 +55,25 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 #### Answering Claude
 
-**✗ Deny or ✓ Allow** right on the bar
-<img src="docs/gallery/deny-allow-right.png" alt="Bash: Deny and Allow with an empty 8-segment meter" width="100%">
+**Deny** in grey, **Allow** in Claude orange, in the middle of the bar where macOS puts its own buttons
+<img src="docs/gallery/deny-allow-middle.png" alt="Big Deny (grey) and Allow (orange) buttons" width="100%">
 
-**Hold to allow**: the 8 segments fill green, then it allows
-<img src="docs/gallery/hold-to-allow-right.png" alt="Holding Allow: five of eight segments green" width="100%">
+**Hold to allow**: a light band fills the button, then it allows (a quick tap shows *Hold to allow*)
+<img src="docs/gallery/hold-to-allow-middle.png" alt="Allow being held: the left part of the orange button is lighter" width="100%">
 
 **Too long to judge on the bar**: Deny, or read it in Claude
-<img src="docs/gallery/open-in-claude-right.png" alt="Deny or Open in Claude for a long chained command" width="100%">
+<img src="docs/gallery/open-in-claude-middle.png" alt="Deny or Open in Claude for a long chained command" width="100%">
+
+#### Steering the chat
+
+**Tap Model**: pick the model (the current one is underlined)
+<img src="docs/gallery/model-picker.png" alt="Model picker: Opus underlined, Sonnet, Haiku, Fable" width="100%">
+
+**Hold Model**: pick the effort level
+<img src="docs/gallery/effort-picker.png" alt="Effort picker: low, medium, high underlined, xhigh, max" width="100%">
+
+**Tap Context**: `/compact`, and the bar confirms it
+<img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
 
 #### Music, brightness, volume
 
@@ -87,9 +99,12 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 | Touch | What happens |
 |---|---|
 | **Tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
-| **Tap the words** | Model and effort, context, plan usage, project and branch, for 15 s (holding anywhere works too) |
-| **✗ Deny** | Tap: Claude gets a no |
-| **✓ Allow** | Hold until all 8 segments are green (0.6 s). A quick brush never approves anything |
+| **Tap the words** | Details: model and effort, context, plan usage, project and branch, for 15 s (holding anywhere works too) |
+| **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
+| **Details → tap Model** | Pick Opus, Sonnet, Haiku or Fable (`/model …`) |
+| **Details → hold Model** | Pick low, medium, high, xhigh or max (`/effort …`) |
+| **Deny** (grey) | Tap: Claude gets a no |
+| **Allow** (orange) | Hold until the light band has filled it (0.6 s). A quick brush never approves anything |
 | **Slide on ☀ or 🔊** | Set brightness or volume, like a trackpad: no jump where your finger lands |
 | **Tap ☀** | Screen off (the sun becomes a moon). Tap the moon to get your brightness back |
 | **Tap 🔊** | Mute / unmute |
@@ -111,6 +126,18 @@ Answer in either place; if you answer in Claude, the bar clears by itself.
 **macOS dialogs too.** When any app or macOS asks something (Allow / Don't Allow, passwords, Accessibility,
 "Open anyway"…), the bar steps aside so the Touch Bar shows that dialog's own buttons, then Clawd comes back.
 macOS doesn't let other apps press the buttons of its security prompts, so those stay Apple's.
+
+<br>
+
+## Steer the chat from the Touch Bar
+
+Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to switch models, or hold
+**Model** to change the effort. Touchbar Claude types the command into the Claude chat in front (the desktop
+app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it.
+
+- macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*
+  (needed to type). After an update (`./install.sh`) you may have to switch it off and on again there.
+- It never types while Claude is waiting for a permission answer, and only into Claude or a terminal.
 
 <br>
 
@@ -165,7 +192,8 @@ If your script already reads `input=$(cat)`, add only the second line.
 - Every picture above is drawn by the app itself: `"build/Touchbar Claude.app/Contents/MacOS/TouchbarClaude" --render docs`
   (and `--render-frames <folder>` for the GIF frames).
 - Preview a state on the real bar: menu bar icon → *Preview animation*, or post the distributed notification
-  `com.touchbarclaude.preview` with `idle`, `working`, `waiting`, `done`, `details`, `hide` or `show`.
+  `com.touchbarclaude.preview` with `idle`, `working`, `waiting`, `done`, `details`, `hide` or `show`
+  (`selftest-type` types a test word into Terminal, to check the Accessibility permission works).
 
 </details>
 

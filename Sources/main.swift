@@ -244,7 +244,17 @@ final class StatusModel {
 
     // MARK: Text for the bar
 
+    /// A short note in place of the subtitle ("Sent /compact"), for a few seconds.
+    private var toast: (text: String, until: Double)?
+    func show(_ text: String, for seconds: Double = 3) { toast = (text, CACurrentMediaTime() + seconds) }
+
     func scene() -> Scene {
+        var s = baseScene()
+        if let toast, CACurrentMediaTime() < toast.until { s.subtitle = toast.text }
+        return s
+    }
+
+    private func baseScene() -> Scene {
         let t = CACurrentMediaTime() - animStart
         let now = Date().timeIntervalSince1970
         let isPreview = preview != nil
@@ -356,21 +366,70 @@ final class MascotView: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: compact ? 46 : Self.fullWidth, height: 30) }
 
+    // MARK: Details actions: tap CONTEXT = /compact, tap MODEL = pick a model, hold MODEL = pick the effort.
+    var onCommand: ((String) -> Void)?
+    private(set) var picker: Picker?
+    private var pickerUntil: Double = 0
+    private var pickerHits: [(String, CGRect)] = []
+    private var pickerPressed: (String, Double)?
+    var showingPicker: Bool { picker != nil && CACurrentMediaTime() < pickerUntil }
+
+    func openPicker(_ p: Picker) {
+        picker = p
+        pickerUntil = CACurrentMediaTime() + 10
+        detailsUntil = max(detailsUntil, pickerUntil)
+    }
+    func closePicker() { picker = nil; pickerUntil = 0 }
+
+    private func detailsHit(_ p: CGPoint) -> String? {
+        DetailsRenderer.lastRects.first { $0.value.contains(p) }?.key
+    }
+
     @objc private func tapped(_ g: NSClickGestureRecognizer) {
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
-        if !compact, let onTextTap, g.location(in: self).x > Self.mascotZone { onTextTap() } else { onTap?() }
+        let p = g.location(in: self)
+        if !compact, showingPicker, let picker {
+            if let hit = pickerHits.first(where: { $0.1.contains(p) }) {
+                pickerPressed = (hit.0, CACurrentMediaTime())
+                closePicker()
+                detailsUntil = 0
+                onCommand?(picker.command(hit.0))
+            } else { closePicker() }   // a tap beside the options closes the picker
+            return
+        }
+        if !compact, showingDetails {
+            switch detailsHit(p) {
+            case "context": detailsUntil = 0; onCommand?("/compact"); return
+            case "model": openPicker(.model); return
+            default: break
+            }
+        }
+        if !compact, let onTextTap, p.x > Self.mascotZone { onTextTap() } else { onTap?() }
     }
 
     @objc private func held(_ g: NSPressGestureRecognizer) {
         guard g.state == .began else { return }
         swallowTap = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
+        if !compact, showingDetails, !showingPicker {
+            switch detailsHit(g.location(in: self)) {
+            case "model": openPicker(.effort); return
+            case "context": detailsUntil = 0; onCommand?("/compact"); return
+            default: break
+            }
+        }
         onLongPress?()
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        if showingDetails {
+        if !compact, showingPicker, let picker {
+            Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
+            let (d, _) = model.detailInfo()
+            let pressed = pickerPressed.flatMap { CACurrentMediaTime() - $0.1 < 0.2 ? $0.0 : nil }
+            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), pressed: pressed)
+        } else if showingDetails {
+            if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, l) = model.detailInfo()
             DetailsRenderer.draw(c, bounds: bounds, details: d, limits: l)
@@ -394,6 +453,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     var fullView: MascotView!
     var controlsView: ControlsView!
     private var fullWidthConstraint: NSLayoutConstraint!
+    private var controlsWidthConstraint: NSLayoutConstraint!
+    /// While Claude asks: a narrower status so Deny / Allow can sit in the middle of the bar.
+    static let askStatusWidth: CGFloat = 300
+    private var layoutAsking = false
 
     /// Music, brightness and volume next to the mascot (the bar then takes the whole Touch Bar).
     var showControls: Bool {
@@ -481,7 +544,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         fullWidthConstraint = fullView.widthAnchor.constraint(equalToConstant: MascotView.fullWidth)
         fullWidthConstraint.isActive = true
         controlsView = ControlsView(frame: .zero)
-        controlsView.widthAnchor.constraint(equalToConstant: ControlsView.width).isActive = true
+        controlsWidthConstraint = controlsView.widthAnchor.constraint(equalToConstant: ControlsView.width)
+        controlsWidthConstraint.isActive = true
         closeView = CloseView(frame: .zero)
         closeView.widthAnchor.constraint(equalToConstant: 32).isActive = true
         closeView.onTap = { [weak self] in self?.hideBar() }
@@ -502,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self.model.answer(a, allow: allow)
         }
         controlsView.onOpenClaude = { [weak self] in self?.model.activateFocusApp() }
+        fullView.onCommand = { [weak self] cmd in self?.sendCommand(cmd) }
 
         bar = NSTouchBar()
         bar.delegate = self
@@ -542,10 +607,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if dim != controlsView.dimmed { controlsView.dimmed = dim; controlsView.needsDisplay = true }
             let ask = model.currentAsk
             if ask?.id != controlsView.ask?.id { controlsView.ask = ask; controlsView.needsDisplay = true }
+            controlsView.askCount = max(1, model.asks.count)
+            if (ask != nil) != layoutAsking { layoutAsking = ask != nil; applyAskLayout() }
             if controlsView.isAnimating || frameCount % 10 == 0 { controlsView.needsDisplay = true }
         }
     }
     private var frameCount = 0
+
+    /// Types a slash command into the Claude chat in front and presses Return. Never while Claude is
+    /// asking for permission (Return would answer it), and only into Claude or a terminal / editor.
+    func sendCommand(_ command: String) {
+        guard KeyTyper.trusted else {
+            KeyTyper.askForPermission()
+            model.show("Allow Touchbar Claude in Accessibility first", for: 6)
+            return
+        }
+        guard model.asks.isEmpty, model.waiting.isEmpty else {
+            NSSound.beep()
+            model.show("Answer Claude's question first")
+            return
+        }
+        if !ClaudeApps.isClaudeApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) { model.activateFocusApp() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self else { return }
+            guard ClaudeApps.isClaudeApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) else {
+                NSSound.beep()
+                self.model.show("Open your Claude chat first")
+                return
+            }
+            KeyTyper.afterModifiersUp { KeyTyper.type(command, pressReturn: true) }
+            self.model.show("Sent \(command)")
+        }
+    }
+
+    /// Gives the controls the middle of the bar while Claude asks, and back afterwards.
+    private func applyAskLayout() {
+        let statusW = layoutAsking ? Self.askStatusWidth : MascotView.fullWidthWithControls
+        let controlsW = MascotView.fullWidthWithControls + ControlsView.width - statusW
+        MascotView.fullWidth = statusW
+        fullWidthConstraint.constant = statusW
+        controlsWidthConstraint.constant = controlsW
+        controlsView.barWidth = controlsW
+        fullView.invalidateIntrinsicContentSize()
+        fullView.needsDisplay = true
+        // Present again so the Touch Bar lays the items out at their new widths right away.
+        if !steppedAside { DispatchQueue.main.async { [weak self] in self?.showBar() } }
+    }
 
     @objc func showBar() {
         PrivateTouchBar.present(bar, placement: showControls ? 1 : 0, trayId: trayId)
@@ -640,6 +747,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         switch raw {
         case "details": showBar(); fullView.detailsUntil = CACurrentMediaTime() + 15   // same as holding the mascot
         case "hide": hideBar()
+        case "selftest-type":   // types a fixed word into Terminal only, to check typing works (never into a chat)
+            guard KeyTyper.trusted, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Terminal" else { return }
+            KeyTyper.type("touchbar-claude-selftest", pressReturn: true)
         case "show": showBar()
         default:
             guard let m = Mood(rawValue: raw) else { return }

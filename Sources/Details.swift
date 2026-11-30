@@ -123,10 +123,13 @@ struct Limits {
 }
 
 enum DetailsRenderer {
+    /// Where MODEL and CONTEXT were drawn last (keys "model", "context"), so taps can find them.
+    static var lastRects: [String: CGRect] = [:]
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
     static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?) {
+        lastRects = [:]
         var x = bounds.minX + 54
         guard let d, d != SessionDetails() else {
             text("No details for this session yet", NSFont.systemFont(ofSize: 12), .init(white: 1, alpha: 0.6),
@@ -135,7 +138,7 @@ enum DetailsRenderer {
         }
         var first = true
         func chip(_ label: String, _ value: String, gauge pct: Double? = nil, gaugeWidth: CGFloat = 32,
-                  joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude) {
+                  joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude, key: String? = nil) {
             let room = min(maxWidth, bounds.maxX - 4 - x - (first ? 0 : joined ? 14 : 17))
             guard room > (pct == nil ? 24 : gaugeWidth + 6 + width(value, valueFont)) else { return }
             if joined && !first {   // same group as the previous one: no divider
@@ -150,16 +153,18 @@ enum DetailsRenderer {
             text(label, labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
             if let pct { gauge(c, x: x, y: bounds.minY + 18, pct: pct, width: gaugeWidth) }
             text(value, valueFont, .white, at: NSPoint(x: vx, y: bounds.minY + 13), maxWidth: room - (vx - x))
-            x += min(room, ceil(max(width(label, labelFont), vx - x + width(value, valueFont))))
+            let w = min(room, ceil(max(width(label, labelFont), vx - x + width(value, valueFont))))
+            if let key { lastRects[key] = CGRect(x: x - 6, y: bounds.minY, width: w + 12, height: bounds.height) }
+            x += w
         }
 
-        if !d.model.isEmpty { chip(d.effort.isEmpty ? "MODEL" : "MODEL · \(d.effort.uppercased())", d.modelName, maxWidth: 110) }
+        if !d.model.isEmpty { chip(d.effort.isEmpty ? "MODEL" : "MODEL · \(d.effort.uppercased())", d.modelName, maxWidth: 110, key: "model") }
         if d.contextTokens > 0 {
             if let limit = l?.contextLimit {
                 chip("CONTEXT", "\(compactTokens(d.contextTokens))/\(compactTokens(limit))",
-                     gauge: Double(d.contextTokens) / Double(limit))
+                     gauge: Double(d.contextTokens) / Double(limit), key: "context")
             } else {
-                chip("CONTEXT", compactTokens(d.contextTokens))
+                chip("CONTEXT", compactTokens(d.contextTokens), key: "context")
             }
         }
         // Plan limits: one group, each a progress bar with its label and reset time on top.

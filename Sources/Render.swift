@@ -16,6 +16,7 @@ enum DocRenderer {
         var muted = false
         var details: SessionDetails? = nil
         var limits: Limits? = nil
+        var picker: Picker? = nil
     }
 
     static func run(outDir: String) {
@@ -44,6 +45,11 @@ enum DocRenderer {
             Shot(name: "details", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 84_000, project: "my-app", branch: "main"),
                  limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400, contextLimit: 200_000)),
+            Shot(name: "model-picker", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model),
+            Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .effort),
+            Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Sent /compact")),
             Shot(name: "paused", scene: Scene(mood: .idle, t: 2.0, title: "Ready", subtitle: "Waiting for your prompt"),
                  track: Music.Track(app: "Spotify", name: "Midnight Drive", artist: "Lofi Beats", playing: false)),
             Shot(name: "no-music", scene: Scene(mood: .idle, t: 2.6, title: "Ready", subtitle: "Waiting for your prompt"), track: nil),
@@ -103,10 +109,17 @@ enum DocRenderer {
         let close = CloseView(frame: .zero)
         ctx.saveGState(); ctx.translateBy(x: 4, y: 0); close.draw(close.bounds); ctx.restoreGState()
 
+        // While Claude asks, the status gets narrower and the buttons move to the middle (as in the app).
+        let asking = s.ask != nil
+        let sw = asking ? AppDelegate.askStatusWidth : statusW
+        let cw = asking ? statusW + ControlsView.width - AppDelegate.askStatusWidth : ControlsView.width
         ctx.saveGState()
         ctx.translateBy(x: 4 + 32 + 10, y: 0)
-        let b = CGRect(x: 0, y: 0, width: statusW, height: size.height)
-        if let d = s.details {
+        let b = CGRect(x: 0, y: 0, width: sw, height: size.height)
+        if let p = s.picker {
+            Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
+            PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), pressed: nil)
+        } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
             DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits)
         } else {
@@ -117,9 +130,12 @@ enum DocRenderer {
         Music.demo = s.track
         ControlsView.demo = (s.bri, s.vol, s.muted)
         let cv = ControlsView(frame: .zero)
+        cv.barWidth = cw
+        cv.setFrameSize(NSSize(width: cw, height: size.height))
+        cv.centerOverride = size.width / 2 - (size.width - cw - 4)
         cv.ask = s.ask
         cv.demoHold = s.hold
-        ctx.saveGState(); ctx.translateBy(x: size.width - ControlsView.width - 4, y: 0); cv.draw(cv.bounds); ctx.restoreGState()
+        ctx.saveGState(); ctx.translateBy(x: size.width - cw - 4, y: 0); cv.draw(cv.bounds); ctx.restoreGState()
 
         NSGraphicsContext.restoreGraphicsState()
         guard let img = ctx.makeImage(),

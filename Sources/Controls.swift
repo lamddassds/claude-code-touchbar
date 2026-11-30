@@ -233,6 +233,19 @@ final class ControlsView: NSView {
 
     let music = Music()
     static let width: CGFloat = 520
+    /// Current width (wider while Claude asks, so its buttons can sit in the middle of the bar).
+    var barWidth: CGFloat = 520 { didSet { if barWidth != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    /// The Touch Bar's middle, in this view's coordinates (set from the real layout; --render sets it too).
+    var centerOverride: CGFloat?
+    var barCenterX: CGFloat {
+        if let centerOverride { return centerOverride }
+        let barW = PrivateTouchBar.screenWidth() ?? 1085
+        return barW / 2 - convert(NSPoint.zero, to: nil).x
+    }
+    /// How many permission requests are open (shows \"1 of 2\").
+    var askCount = 1
+    private var hintUntil: Double = 0
+    private static let buttonFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
     /// While Claude needs you, the controls step back so "Needs you" is what you see.
     var dimmed = false
     /// For `--render`: fixed levels instead of the real ones, and how far a hold on Allow has filled.
@@ -266,11 +279,11 @@ final class ControlsView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: Self.width, height: 30) }
+    override var intrinsicContentSize: NSSize { NSSize(width: barWidth, height: 30) }
 
     /// Redraw every frame only while something moves; otherwise a few times a second catches changes from the keys.
     var isAnimating: Bool {
-        touch != nil || holdStart != nil || music.current?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
+        touch != nil || holdStart != nil || hintUntil > CACurrentMediaTime() || music.current?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
     }
 
     private func startHold() {
@@ -339,6 +352,8 @@ final class ControlsView: NSView {
         case .next where inside: music.send(.next)
         case .deny where inside: onAnswer?(false)
         case .open where inside: onOpenClaude?()
+        case .allow where holdStart != nil:   // let go too early: show how it works instead of allowing
+            hintUntil = CACurrentMediaTime() + 1.6
         default: break   // .allow only fires after the hold, never on a quick tap
         }
         cancelHold()
@@ -382,25 +397,73 @@ final class ControlsView: NSView {
         song(c, right: x, player: player, playing: playing, now: now)
     }
 
-    /// In the same quiet pixel style as the other controls, no plates:
-    ///   BASH   ✗ Deny     ✓ Allow ▯▯▯▯▯▯▯▯   (hold: the 8 segments fill green, then it allows)
-    ///   or ✗ Deny  ↗ Open in Claude  when the request is too long to judge on the bar.
+    /// Big buttons in the middle of the Touch Bar, where macOS puts its own (Allow / Don't Allow), in
+    /// Claude's colours: [ ✗ Deny ] grey, [ ✓ Allow ] orange (hold: it fills, then allows).
+    /// Brightness and volume stay on the right; the music steps away until you've answered.
     private func drawPermission(_ c: CGContext, _ a: StatusModel.Ask, now: Double) {
-        let green = CGColor(srgbRed: 0.42, green: 0.82, blue: 0.48, alpha: 1)
-        var x = bounds.maxX - 2
-        if a.allowable {
-            let p = demoHold ?? holdStart.map { CGFloat(min(1, (now - $0) / Self.holdTime)) } ?? (lit(.allow) ? 1 : 0)
-            x = action(c, .allow, glyph: Icons.check, glyphColor: green, text: "Allow", right: x, progress: p, fill: green)
-        } else {
-            x = action(c, .open, glyph: Icons.arrow, glyphColor: Self.clay, text: "Open in Claude", right: x, progress: nil, fill: nil)
-        }
-        x = action(c, .deny, glyph: Icons.cross, glyphColor: Self.glyph, text: "Deny", right: x - 12, progress: nil, fill: nil)
+        var right = bounds.maxX - 2
+        right = chip(c, .sound, right: right, icon: cache.muted ? Icons.speakerMuted : Icons.speaker,
+                     level: cache.vol, off: cache.muted, accent: false)
+        right -= 14
+        right = chip(c, .light, right: right, icon: cache.night ? Icons.moon : Icons.sun,
+                     level: cache.bri, off: false, accent: cache.night)
 
-        // What it wants, in Claude's colour, so you know what you're answering.
-        let tag = NSAttributedString(string: a.tool.uppercased(), attributes: [
-            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor(cgColor: Self.clay) ?? .orange])
-        let ts = tag.size()
-        tag.draw(at: NSPoint(x: x - 16 - ts.width, y: (bounds.height - ts.height) / 2))
+        // Centred on the whole Touch Bar, never under the brightness / volume chips.
+        let denyW: CGFloat = 150, mainW: CGFloat = 176, gap: CGFloat = 10
+        let total = denyW + gap + mainW
+        let x0 = max(4, min(barCenterX - total / 2, right - 24 - total))
+        let deny = CGRect(x: x0, y: 1, width: denyW, height: bounds.height - 2)
+        let main = CGRect(x: deny.maxX + gap, y: 1, width: mainW, height: bounds.height - 2)
+
+        plate(c, deny, CGColor(gray: 1, alpha: lit(.deny) ? 0.36 : 0.2))
+        buttonLabel(c, "Deny", glyph: Icons.cross, in: deny)
+        hits.append(Hit(target: .deny, rect: deny.insetBy(dx: 0, dy: -1)))
+
+        if a.allowable {
+            // Claude orange; while you hold, a lighter band fills it from the left, then it allows.
+            // A quick tap only shows how it works.
+            plate(c, main, Self.clay)
+            let p = demoHold ?? holdStart.map { CGFloat(min(1, (now - $0) / Self.holdTime)) } ?? 0
+            if p > 0 {
+                c.saveGState()
+                c.addPath(CGPath(roundedRect: main, cornerWidth: 7, cornerHeight: 7, transform: nil))
+                c.clip()
+                c.setFillColor(CGColor(gray: 1, alpha: 0.3))
+                c.fill(CGRect(x: main.minX, y: main.minY, width: main.width * p, height: main.height))
+                c.restoreGState()
+            }
+            let hinting = hintUntil > now && holdStart == nil
+            buttonLabel(c, hinting ? "Hold to allow" : "Allow", glyph: Icons.check, in: main)
+            hits.append(Hit(target: .allow, rect: main.insetBy(dx: 0, dy: -1)))
+        } else {
+            plate(c, main, CGColor(gray: 1, alpha: lit(.open) ? 0.36 : 0.2))
+            buttonLabel(c, "Open in Claude", glyph: Icons.arrow, in: main)
+            hits.append(Hit(target: .open, rect: main.insetBy(dx: 0, dy: -1)))
+        }
+
+        // Several chats asking: say which one of how many this is.
+        if askCount > 1 {
+            let n = NSAttributedString(string: "1 of \(askCount)", attributes: [
+                .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor(white: 1, alpha: 0.5)])
+            let ns = n.size()
+            if deny.minX - 10 - ns.width > 0 { n.draw(at: NSPoint(x: deny.minX - 10 - ns.width, y: (bounds.height - ns.height) / 2)) }
+        }
+    }
+
+    private func plate(_ c: CGContext, _ r: CGRect, _ col: CGColor) {
+        c.setFillColor(col)
+        c.addPath(CGPath(roundedRect: r, cornerWidth: 7, cornerHeight: 7, transform: nil))
+        c.fillPath()
+    }
+
+    /// A pixel glyph and a word, centred together in the button.
+    private func buttonLabel(_ c: CGContext, _ text: String, glyph: [String], in r: CGRect) {
+        let word = NSAttributedString(string: text, attributes: [.font: Self.buttonFont, .foregroundColor: NSColor.white])
+        let ws = word.size()
+        let total = 14 + 8 + ws.width
+        let x = r.midX - total / 2
+        Icons.draw(c, glyph, center: CGPoint(x: x + 7, y: r.midY), px: 2, color: CGColor(gray: 1, alpha: 1))
+        word.draw(at: NSPoint(x: x + 14 + 8, y: r.midY - ws.height / 2))
     }
 
     /// Glyph + word (+ optional 8-segment hold meter), right-aligned at `right`. Returns its left edge.
