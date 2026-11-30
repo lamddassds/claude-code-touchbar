@@ -1,17 +1,25 @@
 #!/bin/sh
 # Builds build/Touchbar Claude.app
+# Optional: TOUCHBAR_CLAUDE_APP_NAME (the app's name) and TOUCHBAR_CLAUDE_ICON (a .icns file).
 set -e
 cd "$(dirname "$0")"
-APP="build/Touchbar Claude.app"
+NAME="${TOUCHBAR_CLAUDE_APP_NAME:-Touchbar Claude}"
+APP="build/$NAME.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+ICONKEY=""
+if [ -n "$TOUCHBAR_CLAUDE_ICON" ] && [ -f "$TOUCHBAR_CLAUDE_ICON" ]; then
+  cp "$TOUCHBAR_CLAUDE_ICON" "$APP/Contents/Resources/AppIcon.icns"
+  ICONKEY="<key>CFBundleIconFile</key><string>AppIcon</string>"
+fi
 swiftc -O -o "$APP/Contents/MacOS/TouchbarClaude" Sources/*.swift -framework Cocoa
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Touchbar Claude</string>
-  <key>CFBundleDisplayName</key><string>Touchbar Claude</string>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>$NAME</string>
+  $ICONKEY
   <key>CFBundleIdentifier</key><string>com.touchbarclaude.app</string>
   <key>CFBundleExecutable</key><string>TouchbarClaude</string>
   <key>CFBundlePackageType</key><string>APPL</string>

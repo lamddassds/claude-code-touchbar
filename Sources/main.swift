@@ -244,6 +244,36 @@ final class StatusModel {
 
     // MARK: Text for the bar
 
+    // MARK: Ultracode and fast mode
+    // Fast mode shows in every reply (usage.speed). Ultracode leaves no clear mark in the transcript, so the
+    // bar remembers what *it* set for each session, and forgets it once a later reply shows a lower effort.
+    private var ultraSet: [String: Double] = (UserDefaults.standard.dictionary(forKey: "ultraSessions") as? [String: Double]) ?? [:]
+    private var fastSet: [String: (on: Bool, at: Double)] = [:]
+
+    func setUltra(_ on: Bool) {
+        guard let sid = focusSession?.id else { return }
+        if on { ultraSet[sid] = Date().timeIntervalSince1970 } else { ultraSet[sid] = nil }
+        if ultraSet.count > 40 { ultraSet = ultraSet.filter { $0.key == sid } }
+        UserDefaults.standard.set(ultraSet, forKey: "ultraSessions")
+    }
+    func setFast(_ on: Bool) { if let sid = focusSession?.id { fastSet[sid] = (on, Date().timeIntervalSince1970) } }
+
+    func ultraOn(_ d: SessionDetails?) -> Bool {
+        guard let sid = focusSession?.id else { return false }
+        if let at = ultraSet[sid] {
+            if let reply = d?.lastReply, reply.timeIntervalSince1970 > at, !["xhigh", "max", "ultracode"].contains(d?.effort ?? "") {
+                setUltra(false)   // a later reply ran at a lower effort: it was switched off somewhere else
+                return false
+            }
+            return true
+        }
+        return d?.effort == "ultracode"
+    }
+    func fastOn(_ d: SessionDetails?) -> Bool {
+        if let sid = focusSession?.id, let o = fastSet[sid], (d?.lastReply?.timeIntervalSince1970 ?? 0) < o.at { return o.on }
+        return d?.fast ?? false
+    }
+
     /// A short note in place of the subtitle ("Sent /compact"), for a few seconds.
     private var toast: (text: String, until: Double)?
     func show(_ text: String, for seconds: Double = 3) { toast = (text, CACurrentMediaTime() + seconds) }
@@ -429,10 +459,24 @@ final class MascotView: NSView {
         let (d, _) = model.detailInfo()
         var commands: [String] = []
         if let m = chosenModel, m != Picker.model.current(d) { commands.append(Picker.model.command(m)) }
-        if let e = chosenEffort, EffortSlider.levels[e] != Picker.effort.current(d) { commands.append("/effort " + EffortSlider.levels[e]) }
+        let effortNow = model.ultraOn(d) ? "ultracode" : Picker.effort.current(d)
+        if let e = chosenEffort, EffortSlider.levels[e] != effortNow { commands.append("/effort " + EffortSlider.levels[e]) }
         closePicker()
         detailsUntil = 0
         if !commands.isEmpty { onCommands?(commands) }
+    }
+
+    /// ULTRA: on = `/effort ultracode`, off = back to `/effort xhigh`. FAST: `/fast on` / `/fast off`.
+    /// The details stay open, and the switch lights up once the command went in.
+    private func toggleUltra() {
+        let on = model.ultraOn(model.detailInfo().0)
+        onCommands?([on ? "/effort xhigh" : "/effort ultracode"])
+        detailsUntil = CACurrentMediaTime() + 15
+    }
+    private func toggleFast() {
+        let on = model.fastOn(model.detailInfo().0)
+        onCommands?([on ? "/fast off" : "/fast on"])
+        detailsUntil = CACurrentMediaTime() + 15
     }
 
     private func detailsHit(_ p: CGPoint) -> String? {
@@ -460,6 +504,8 @@ final class MascotView: NSView {
             switch detailsHit(p) {
             case "context": detailsUntil = 0; onCommands?(["/compact"]); return
             case "model": openPicker(.model); return
+            case "ultra": toggleUltra(); return
+            case "fast": toggleFast(); return
             default: break
             }
         }
@@ -500,18 +546,20 @@ final class MascotView: NSView {
         let picking = !compact && showingPicker
         // In the model picker Clawd tries on the outfit of the model you're choosing.
         let shownModel = picking ? (chosenModel ?? model.detailInfo().0?.model) : model.detailInfo().0?.model
+        if let id = model.detailInfo().0?.model, !id.isEmpty { ModelCatalog.noteSeen(id) }
         Renderer.outfit = Self.outfitsOn ? Outfit.forModel(shownModel) : .none
         if picking, let picker {
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, _) = model.detailInfo()
             let pressed = pickerPressed.flatMap { CACurrentMediaTime() - $0.1 < 0.2 ? $0.0 : nil }
-            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), chosen: chosenModel,
+            let current = picker == .effort && model.ultraOn(d) ? "ultracode" : picker.current(d)
+            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: current, chosen: chosenModel,
                                              pressed: pressed, effortIndex: slidingEffort ?? chosenEffort, sliding: slidingEffort != nil)
         } else if showingDetails {
             if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, l) = model.detailInfo()
-            DetailsRenderer.draw(c, bounds: bounds, details: d, limits: l)
+            DetailsRenderer.draw(c, bounds: bounds, details: d, limits: l, ultra: model.ultraOn(d), fast: model.fastOn(d))
         } else {
             Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: compact)
         }
@@ -671,6 +719,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(previewFromNotification(_:)),
             name: .init("com.touchbarclaude.preview"), object: nil, suspensionBehavior: .deliverImmediately)
 
+        // So you only have to flip its switch: ask for Accessibility once per build, a few seconds after launch
+        // (that adds the app to System Settings → Privacy & Security → Accessibility).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            guard !KeyTyper.trusted else { return }
+            let exe = Bundle.main.executableURL?.path ?? ""
+            let stamp = ((try? FileManager.default.attributesOfItem(atPath: exe))?[.modificationDate] as? Date)?.description ?? "?"
+            guard UserDefaults.standard.string(forKey: "accessibilityAskedFor") != stamp else { return }
+            UserDefaults.standard.set(stamp, forKey: "accessibilityAskedFor")
+            KeyTyper.askForPermission()
+        }
+
         timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.frame() }
         RunLoop.main.add(timer!, forMode: .common)
     }
@@ -695,6 +754,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     /// Types a slash command into the Claude chat in front and presses Return. Never while Claude is
     /// asking for permission (Return would answer it), and only into Claude or a terminal / editor.
+    /// What the bar just set, so ULTRA and FAST light up right away.
+    private func remember(_ command: String) {
+        switch command {
+        case "/effort ultracode": model.setUltra(true)
+        case "/fast on": model.setFast(true)
+        case "/fast off": model.setFast(false)
+        default: if command.hasPrefix("/effort ") { model.setUltra(false) }
+        }
+    }
+
     /// Several commands one after another (model, then effort), each typed once the last one went through.
     func sendCommands(_ commands: [String]) {
         for (i, cmd) in commands.enumerated() {
@@ -723,6 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             }
             KeyTyper.afterModifiersUp { KeyTyper.type(command, pressReturn: true) }
             self.model.show("Sent \(command)")
+            self.remember(command)
         }
     }
 

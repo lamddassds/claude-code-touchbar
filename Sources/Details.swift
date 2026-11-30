@@ -6,6 +6,7 @@ struct SessionDetails: Equatable {
     var model = ""            // e.g. "claude-opus-5-5", from the latest reply
     var effort = ""           // e.g. "medium", from the latest reply
     var contextTokens = 0     // tokens in the context window as of the latest reply
+    var fast = false          // the latest reply came from fast mode (usage.speed == "fast")
     var lastReply: Date?
     var project = ""
     var branch = ""
@@ -43,6 +44,10 @@ final class TranscriptReader {
         return f
     }()
 
+    /// How much of the end of a transcript to read the first time. Transcripts of long chats are 100+ MB,
+    /// and the latest reply (model, effort, context) is always near the end.
+    private static let firstTail: UInt64 = 1 << 20
+
     /// nil until the session's first message, when its transcript is created.
     func details(transcript path: String) -> SessionDetails? {
         guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
@@ -51,15 +56,33 @@ final class TranscriptReader {
         let size = (try? fh.seekToEnd()) ?? 0
         if size < c.offset { c = Cache() }   // file was rewritten
         if size > c.offset {
-            try? fh.seek(toOffset: c.offset)
-            let new = fh.readDataToEndOfFile()
-            c.offset += UInt64(new.count)
-            var lines = (c.tail + new).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-            c.tail = Data(lines.removeLast())   // keep any half-written last line for next time
-            for line in lines where !line.isEmpty { apply(Data(line), to: &c) }
+            if c.offset == 0, size > Self.firstTail {
+                // First look at a big file: start near the end and reach back further only if no reply is in there.
+                var back = Self.firstTail
+                while true {
+                    let start = size > back ? size - back : 0
+                    var probe = Cache()
+                    ingest(fh, from: start, into: &probe, dropPartialFirstLine: start > 0)
+                    if !probe.details.model.isEmpty || start == 0 { c = probe; break }
+                    back *= 6
+                }
+            } else {
+                ingest(fh, from: c.offset, into: &c, dropPartialFirstLine: false)
+            }
         }
         cache[path] = c
         return c.details
+    }
+
+    /// Reads from `offset` to the end and applies every complete line; a half-written last line waits for next time.
+    private func ingest(_ fh: FileHandle, from offset: UInt64, into c: inout Cache, dropPartialFirstLine: Bool) {
+        try? fh.seek(toOffset: offset)
+        let new = fh.readDataToEndOfFile()
+        c.offset = offset + UInt64(new.count)
+        var lines = (c.tail + new).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+        c.tail = Data(lines.removeLast())
+        if dropPartialFirstLine, !lines.isEmpty { lines.removeFirst() }   // we started in the middle of a line
+        for line in lines where !line.isEmpty { apply(Data(line), to: &c) }
     }
 
     private func apply(_ line: Data, to c: inout Cache) {
@@ -72,6 +95,7 @@ final class TranscriptReader {
         let n = { (k: String) in (u[k] as? Int) ?? 0 }
         c.details.model = model
         c.details.effort = obj["effort"] as? String ?? ""
+        c.details.fast = (u["speed"] as? String) == "fast"
         c.details.lastReply = (obj["timestamp"] as? String).flatMap(iso.date)
         let ctx = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens")
         if ctx > 0 { c.details.contextTokens = ctx }
@@ -128,7 +152,9 @@ enum DetailsRenderer {
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
-    static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?) {
+    /// `ultra` / `fast`: whether those two switches (drawn at the right end) are on.
+    static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?,
+                     ultra: Bool = false, fast: Bool = false, now: Double = CACurrentMediaTime()) {
         lastRects = [:]
         var x = bounds.minX + 54
         guard let d, d != SessionDetails() else {
@@ -136,10 +162,14 @@ enum DetailsRenderer {
                  at: NSPoint(x: x, y: bounds.midY - 8))
             return
         }
+        // The two switches take the right end of the bar; the chips share what's left.
+        let fastW = pillWidth("FAST", glyph: true), ultraW = pillWidth("ULTRA", glyph: false)
+        let reserved = fastW + ultraW + 8 + 14
+        let chipsMaxX = bounds.maxX - reserved
         var first = true
         func chip(_ label: String, _ value: String, gauge pct: Double? = nil, gaugeWidth: CGFloat = 32,
                   joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude, key: String? = nil) {
-            let room = min(maxWidth, bounds.maxX - 4 - x - (first ? 0 : joined ? 14 : 17))
+            let room = min(maxWidth, chipsMaxX - 4 - x - (first ? 0 : joined ? 14 : 17))
             guard room > (pct == nil ? 24 : gaugeWidth + 6 + width(value, valueFont)) else { return }
             if joined && !first {   // same group as the previous one: no divider
                 x += 14
@@ -176,6 +206,44 @@ enum DetailsRenderer {
         if let used = l?.fiveHour, let reset = l?.fiveReset { limit("5 HOURS", used, reset, joined: false) }
         if let used = l?.week, let reset = l?.weekReset { limit("WEEK", used, reset, joined: l?.fiveHour != nil) }
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
+
+        // ULTRA (its letters flow through warm colours when on) and FAST (gold bolt when on).
+        let fastX = bounds.maxX - 4 - fastW
+        pill(c, key: "fast", text: "FAST", on: fast, x: fastX, w: fastW, bounds: bounds, glyph: Icons.bolt, flow: false, now: now)
+        pill(c, key: "ultra", text: "ULTRA", on: ultra, x: fastX - 8 - ultraW, w: ultraW, bounds: bounds, glyph: nil, flow: true, now: now)
+    }
+
+    private static let pillFont = NSFont.systemFont(ofSize: 10, weight: .bold)
+    private static func pillWidth(_ text: String, glyph: Bool) -> CGFloat { ceil(width(text, pillFont)) + 20 + (glyph ? 11 : 0) }
+
+    private static func pill(_ c: CGContext, key: String, text: String, on: Bool, x: CGFloat, w: CGFloat, bounds: CGRect,
+                             glyph: [String]?, flow: Bool, now: Double) {
+        let r = CGRect(x: x, y: bounds.midY - 11, width: w, height: 22)
+        let gold = NSColor(srgbRed: 0xF2 / 255, green: 0xC1 / 255, blue: 0x4E / 255, alpha: 1)
+        let plate: CGColor = !on ? CGColor(gray: 1, alpha: 0.09) : flow ? EffortSlider.flowColor(-now * 0.35, alpha: 0.2).cgColor : gold.withAlphaComponent(0.2).cgColor
+        c.setFillColor(plate)
+        c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        if on {   // a thin ring in the same colour
+            c.setStrokeColor(flow ? EffortSlider.flowColor(-now * 0.35, alpha: 0.75).cgColor : gold.withAlphaComponent(0.75).cgColor)
+            c.setLineWidth(1)
+            c.addPath(CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
+            c.strokePath()
+        }
+        var tx = r.minX + 10
+        if let glyph {
+            Icons.draw(c, glyph, center: CGPoint(x: r.minX + 10 + 3, y: r.midY), px: 1.6, color: on ? gold.cgColor : CGColor(gray: 1, alpha: 0.5))
+            tx += 11
+        }
+        let s = NSMutableAttributedString(string: text, attributes: [.font: pillFont,
+            .foregroundColor: on ? (flow ? NSColor.white : gold) : NSColor(white: 1, alpha: 0.5)])
+        if on && flow {
+            for j in 0..<text.count {
+                s.addAttribute(.foregroundColor, value: EffortSlider.flowColor(Double(j) * 0.09 - now * 0.35), range: NSRange(location: j, length: 1))
+            }
+        }
+        s.draw(at: NSPoint(x: tx, y: r.midY - s.size().height / 2))
+        lastRects[key] = r.insetBy(dx: -4, dy: -8)
     }
 
     private static func width(_ s: String, _ f: NSFont) -> CGFloat {

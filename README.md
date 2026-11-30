@@ -28,7 +28,7 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
-- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Opus / Sonnet / Haiku / Fable, hold it for an effort slider up to **ultracode**. *Back* sends your choice.
+- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**. *Back* sends your choice. Two switches, **ULTRA** and **FAST**, sit right next to Context and Project.
 - 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
@@ -94,6 +94,10 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 **Several sessions**: a pixel per session in its colour (working, asking, done, idle), a line under the one on the bar, and its project's name
 <img src="docs/gallery/sessions.png" alt="Hustling... Editing files 2m 14s · my-app, then three pixels: orange, gold, grey" width="100%">
 
+**ULTRA and FAST** switches, next to Context and Project. ULTRA (its letters flow through warm colours when on) is `ultracode`, FAST is fast mode
+<img src="docs/gallery/details.png" alt="Details with ULTRA and FAST switched off" width="100%">
+<img src="docs/gallery/details-ultra.png" alt="Details with ULTRA (flowing colours) and FAST (gold bolt) switched on" width="100%">
+
 **Tap Context**: `/compact`, and the bar confirms it
 <img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
 
@@ -123,7 +127,9 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 | **Tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
 | **Tap the words** | Details: model and effort, context, plan usage, project and branch, for 15 s (holding anywhere works too) |
 | **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
-| **Details → tap Model** | Model picker: tap Opus, Sonnet, Haiku or Fable to preview it |
+| **Details → tap ULTRA** | Ultracode on (`/effort ultracode`); tap again to go back to `xhigh` |
+| **Details → tap FAST** | Fast mode on / off (`/fast on`, `/fast off`) |
+| **Details → tap Model** | Model picker: Haiku, Sonnet, Opus, Fable (small to big, with the newest version Claude knows); tap one to preview it |
 | **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode (holding a model in the picker opens it too) |
 | **‹ Back** | Sends the choice (`/model …`, `/effort …`) and returns. Nothing is sent without it |
 | **Deny** (grey) | Tap: Claude gets a no |
@@ -155,11 +161,18 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 ## Steer the chat from the Touch Bar
 
 Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to choose a model, or hold
-**Model** for the effort slider (up to `ultracode`); **Back** sends your choice. Touchbar Claude types the command into the Claude chat in front (the desktop
+**Model** for the effort slider (up to `ultracode`); **Back** sends your choice. **ULTRA** and **FAST** switch ultracode and
+fast mode on and off right away. Touchbar Claude types the command into the Claude chat in front (the desktop
 app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it.
 
+- The model list is Haiku, Sonnet, Opus, Fable, each with the newest version Claude knows on your Mac (read from
+  Claude's own files and the models your chats use), and any new model family shows up after Fable by itself.
+  Picking sends `/model opus` and so on, which Claude Code resolves to the latest.
+- FAST follows what your replies say (they carry `speed`). Claude leaves no mark for ultracode, so ULTRA shows what
+  this bar last set for the chat, and clears itself once a later reply runs at a lower effort.
 - macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*
-  (needed to type). After an update (`./install.sh`) you may have to switch it off and on again there.
+  (needed to type). It asks by itself a few seconds after the first launch of each build, which also puts the app
+  in that list, so you only flip its switch. After an update (`./install.sh`) you may have to switch it off and on again there.
 - It never types while Claude is waiting for a permission answer, and only into Claude or a terminal.
 
 <br>
@@ -182,6 +195,8 @@ Use `./install.sh` without `--login` if you'd rather start it yourself.
 The first time you press ⏯ ⏮ ⏭, macOS may ask whether Touchbar Claude may control Spotify or Music. Click **OK**.
 
 - **Update:** `git pull && ./install.sh`
+- **Your own name, folder and icon** (for example to find the app easily in System Settings): set
+  `TOUCHBAR_CLAUDE_APP_NAME`, `TOUCHBAR_CLAUDE_APP_DIR` and `TOUCHBAR_CLAUDE_ICON` (a `.icns` file) before `./install.sh`.
 - **Uninstall:** `./install.sh --uninstall` removes the app, the hooks and the login item.
 - **Original look:** menu bar icon → *Music, brightness & volume* off gives you the status-only bar next to
   Apple's Control Strip.
@@ -206,6 +221,9 @@ If your script already reads `input=$(cat)`, add only the second line.
   Claude Code hooks. Music info comes from the notifications Spotify and Music already broadcast on your Mac.
 - **Light.** Measured on a 2018 13" MacBook Pro (Intel i5, 8 GB, macOS 15.7): about 11 % of one CPU core while
   Clawd animates, under 10 MB of memory.
+- **Quick to start.** Long chats make transcripts of 100+ MB; reading all of one took 6 to 9 seconds and ~400 MB.
+  Now only the end of the file is read (the latest reply is there): about 0.1 s, a few MB. Clawd shows after about
+  1 to 3 seconds after a restart (measured 1.0 to 3.2 s, before 3.0 to 12.4 s).
 - It uses private Touch Bar, brightness and media APIs (the same ones Pock and MTMR use), so a future macOS
   update could break parts of it.
 

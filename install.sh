@@ -8,7 +8,11 @@ cd "$(dirname "$0")"
 HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
-APP="$HOME/Applications/Touchbar Claude.app"
+# Optional: TOUCHBAR_CLAUDE_APP_NAME, TOUCHBAR_CLAUDE_APP_DIR (default ~/Applications), TOUCHBAR_CLAUDE_ICON (.icns)
+NAME="${TOUCHBAR_CLAUDE_APP_NAME:-Touchbar Claude}"
+export TOUCHBAR_CLAUDE_APP_NAME="$NAME"
+APP_DIR="${TOUCHBAR_CLAUDE_APP_DIR:-$HOME/Applications}"
+APP="$APP_DIR/$NAME.app"
 LABEL="com.touchbarclaude.app"
 
 if [ "$1" = "--uninstall" ]; then
@@ -35,7 +39,7 @@ fi
 command -v swiftc >/dev/null 2>&1 || { echo "Swift not found. Install the Command Line Tools first: xcode-select --install" >&2; exit 1; }
 
 ./build.sh
-mkdir -p "$HOME/Applications"
+mkdir -p "$APP_DIR"
 # Stop the running copy. If it's a login item, unload it first, or launchd would restart the old one.
 LOGIN=0
 [ "$1" = "--login" ] && LOGIN=1
@@ -46,7 +50,7 @@ fi
 pkill -x TouchbarClaude 2>/dev/null || true
 sleep 0.5
 rm -rf "$APP"
-ditto "build/Touchbar Claude.app" "$APP"
+ditto "build/$NAME.app" "$APP"
 
 mkdir -p "$HOOK_DIR"
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"

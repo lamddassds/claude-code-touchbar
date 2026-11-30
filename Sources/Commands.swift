@@ -72,8 +72,8 @@ enum Picker: Equatable {
     var label: String { self == .model ? "MODEL" : "EFFORT" }
     var options: [(value: String, title: String)] {
         switch self {
-        case .model: return [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")]
-        case .effort: return ["low", "medium", "high", "xhigh", "max"].map { ($0, $0) }
+        case .model: return ModelCatalog.options()
+        case .effort: return EffortSlider.levels.map { ($0, $0) }
         }
     }
     func command(_ value: String) -> String { (self == .model ? "/model " : "/effort ") + value }
@@ -82,8 +82,73 @@ enum Picker: Equatable {
     func current(_ d: SessionDetails?) -> String? {
         guard let d else { return nil }
         switch self {
-        case .model: return ["opus", "sonnet", "haiku", "fable"].first { d.model.lowercased().contains($0) }
+        case .model: return ModelCatalog.family(of: d.model)
         case .effort: return d.effort.isEmpty ? nil : d.effort.lowercased()
+        }
+    }
+}
+
+/// The models the picker offers: Haiku, Sonnet, Opus, Fable (small to big), each with the newest version
+/// Claude knows on this Mac ("Opus 5.5"), then any other family it finds. Picking sends the family alias
+/// (`/model opus`), which Claude Code resolves to the latest version, so the list keeps up by itself:
+/// versions come from Claude's own files and from the models the sessions actually use.
+enum ModelCatalog {
+    static let order = ["haiku", "sonnet", "opus", "fable"]
+    static var useFiles = true
+    private static var seen: Set<String> = []
+    private static var files: (at: Double, ids: [String]) = (-1000, [])
+    private static let presets = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Claude/ccd-session-presets.json")
+
+    /// A model a session used (call with each session's model id).
+    static func noteSeen(_ id: String) {
+        guard id.hasPrefix("claude-") else { return }
+        seen.insert(SessionDetails.baseModel(id))
+    }
+    /// For pictures: fixed models, no files.
+    static func useDemo(_ ids: [String]) { useFiles = false; seen = Set(ids) }
+
+    private static func knownIDs() -> [String] {
+        var all = seen
+        if useFiles {
+            let now = CACurrentMediaTime()
+            if now - files.at > 60 {
+                var ids: [String] = []
+                if let text = try? String(contentsOf: presets, encoding: .utf8),
+                   let re = try? NSRegularExpression(pattern: "\"(claude-[a-z0-9.-]+)\"") {
+                    for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                        if let r = Range(m.range(at: 1), in: text) { ids.append(SessionDetails.baseModel(String(text[r]))) }
+                    }
+                }
+                files = (now, ids)
+            }
+            all.formUnion(files.ids)
+        }
+        return Array(all)
+    }
+
+    /// "claude-opus-5-5" → ("opus", [5, 5]); "claude-3-5-sonnet" → ("sonnet", [3, 5]).
+    private static func parse(_ id: String) -> (family: String, version: [Int])? {
+        let parts = SessionDetails.baseModel(id).dropFirst(7).split(separator: "-").map(String.init)
+        guard let family = parts.first(where: { !$0.isEmpty && $0.allSatisfy { $0.isLetter } }) else { return nil }
+        return (family, parts.compactMap { Int($0) })
+    }
+
+    static func family(of id: String) -> String? {
+        if let f = parse(id)?.family { return f }
+        return order.first { id.lowercased().contains($0) }
+    }
+
+    static func options() -> [(value: String, title: String)] {
+        var best: [String: (version: [Int], id: String)] = [:]
+        for id in knownIDs() {
+            guard let p = parse(id) else { continue }
+            if let b = best[p.family], !b.version.lexicographicallyPrecedes(p.version) { continue }
+            best[p.family] = (p.version, id)
+        }
+        let extras = best.keys.filter { !order.contains($0) }.sorted()
+        return (order + extras).map { fam in
+            (fam, best[fam].map { SessionDetails.prettyModel($0.id) } ?? fam.prefix(1).uppercased() + fam.dropFirst())
         }
     }
 }
@@ -104,7 +169,7 @@ enum PickerRenderer {
                      effortIndex: Int? = nil, sliding: Bool = false) -> [(String, CGRect)] {
         var hits = [("back", backButton(c, bounds, pressed: pressed == "back"))]
         if picker == .effort {
-            let now = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }
+            let now = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }   // "ultracode" counts as the last stop
             EffortSlider.draw(c, bounds: bounds, index: effortIndex ?? now, sliding: sliding)
             hits.append(("track", EffortSlider.track(in: bounds)))
             return hits

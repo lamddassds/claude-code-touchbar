@@ -18,6 +18,8 @@ enum DocRenderer {
         var limits: Limits? = nil
         var picker: Picker? = nil
         var outfit: Outfit = .opus
+        var ultra = false
+        var fast = false
         var chosen: String? = nil
         var pips: [Mood] = []
         var focusPip = -1
@@ -25,6 +27,7 @@ enum DocRenderer {
 
     static func run(outDir: String) {
         _ = NSApplication.shared
+        ModelCatalog.useDemo(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
         Renderer.workingTitleWidth = SpinnerVerbs.all
             .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }.max() ?? 82
@@ -49,6 +52,9 @@ enum DocRenderer {
             Shot(name: "details", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 84_000, project: "my-app", branch: "main"),
                  limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400, contextLimit: 200_000)),
+            Shot(name: "details-ultra", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh", contextTokens: 84_000, fast: true, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true),
             Shot(name: "model-picker", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model),
             Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
@@ -79,6 +85,7 @@ enum DocRenderer {
     /// ready → working → Claude asks → you hold Allow → working → done.
     static func runFrames(outDir: String) {
         _ = NSApplication.shared
+        ModelCatalog.useDemo(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
         Renderer.workingTitleWidth = SpinnerVerbs.all
             .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }.max() ?? 82
@@ -137,7 +144,7 @@ enum DocRenderer {
             PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil)
         } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
-            DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits)
+            DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits, ultra: s.ultra, fast: s.fast, now: 1.6)
         } else {
             Renderer.draw(ctx, bounds: b, scene: s.scene, compact: false)
         }
