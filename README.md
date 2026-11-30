@@ -28,13 +28,29 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
-- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to switch Opus / Sonnet / Haiku / Fable, hold it for the effort level.
+- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to switch Opus / Sonnet / Haiku / Fable, hold it for an effort slider.
+- 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
 
 <br>
 
 ## Every state
+
+#### Dressed for the model
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/gallery/outfit-opus.png" alt="Clawd with a gold crown: Opus"><br><b>Opus</b>: crown</td>
+    <td align="center"><img src="docs/gallery/outfit-sonnet.png" alt="Clawd with a blue beret: Sonnet"><br><b>Sonnet</b>: beret</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/gallery/outfit-haiku.png" alt="Clawd with a green sprout: Haiku"><br><b>Haiku</b>: sprout</td>
+    <td align="center"><img src="docs/gallery/outfit-fable.png" alt="Clawd with a purple wizard hat: Fable"><br><b>Fable</b>: wizard hat</td>
+  </tr>
+</table>
+
+The outfit follows the model of the session on the bar (menu bar icon → *Outfit for the model* to turn it off).
 
 #### Claude's side
 
@@ -69,8 +85,8 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 **Tap Model**: pick the model (the current one is underlined)
 <img src="docs/gallery/model-picker.png" alt="Model picker: Opus underlined, Sonnet, Haiku, Fable" width="100%">
 
-**Hold Model**: pick the effort level
-<img src="docs/gallery/effort-picker.png" alt="Effort picker: low, medium, high underlined, xhigh, max" width="100%">
+**Hold Model**: an effort slider, low to max. Slide (or tap a stop) and let go
+<img src="docs/gallery/effort-picker.png" alt="Effort slider set to high" width="100%">
 
 **Tap Context**: `/compact`, and the bar confirms it
 <img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
@@ -102,7 +118,7 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 | **Tap the words** | Details: model and effort, context, plan usage, project and branch, for 15 s (holding anywhere works too) |
 | **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
 | **Details → tap Model** | Pick Opus, Sonnet, Haiku or Fable (`/model …`) |
-| **Details → hold Model** | Pick low, medium, high, xhigh or max (`/effort …`) |
+| **Details → hold Model** | Effort slider: slide to low, medium, high, xhigh or max and let go (`/effort …`) |
 | **Deny** (grey) | Tap: Claude gets a no |
 | **Allow** (orange) | Hold until the light band has filled it (0.6 s). A quick brush never approves anything |
 | **Slide on ☀ or 🔊** | Set brightness or volume, like a trackpad: no jump where your finger lands |
@@ -132,7 +148,7 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 ## Steer the chat from the Touch Bar
 
 Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to switch models, or hold
-**Model** to change the effort. Touchbar Claude types the command into the Claude chat in front (the desktop
+**Model** for the effort slider. Touchbar Claude types the command into the Claude chat in front (the desktop
 app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it.
 
 - macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*
@@ -204,7 +220,8 @@ If your script already reads `input=$(cat)`, add only the second line.
 This is a fork of **[Touchbar Claude](https://github.com/nokzon/touchbar-claude) by [Janelle Tan](https://github.com/nokzon)**,
 who made Clawd, his animations, the hooks and the status logic. Go give it a star!
 
-Music, brightness and volume, permission answers on the bar, stepping aside for dialogs, the calm full-width layout,
+Music, brightness and volume, permission answers on the bar, slash commands, the model outfits, the effort slider,
+stepping aside for dialogs, the calm full-width layout,
 the renderer and the installer for `~/Applications` were added by
 **[LoudFlow](https://loudflow.ai/?utm_source=github&utm_medium=readme&utm_campaign=claude-code-touchbar)**.
 

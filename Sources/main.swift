@@ -354,6 +354,29 @@ final class MascotView: NSView {
         hold.allowedTouchTypes = .direct
         hold.minimumPressDuration = 0.45
         addGestureRecognizer(hold)
+        let slide = NSPanGestureRecognizer(target: self, action: #selector(slid(_:)))
+        slide.allowedTouchTypes = .direct
+        addGestureRecognizer(slide)
+    }
+
+    /// Effort slider: follow the finger, set the level when it lets go.
+    private var slidingEffort: Int?
+    @objc private func slid(_ g: NSPanGestureRecognizer) {
+        guard !compact, showingPicker, picker == .effort else { return }
+        let i = EffortSlider.index(at: g.location(in: self).x, in: bounds)
+        switch g.state {
+        case .began, .changed:
+            slidingEffort = i
+            pickerUntil = CACurrentMediaTime() + 10
+        case .ended:
+            slidingEffort = nil
+            closePicker()
+            detailsUntil = 0
+            onCommand?("/effort " + EffortSlider.levels[i])
+        default:
+            slidingEffort = nil
+        }
+        needsDisplay = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -388,6 +411,13 @@ final class MascotView: NSView {
     @objc private func tapped(_ g: NSClickGestureRecognizer) {
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
         let p = g.location(in: self)
+        if !compact, showingPicker, picker == .effort, EffortSlider.track(in: bounds).insetBy(dx: -8, dy: 0).contains(p) {
+            let i = EffortSlider.index(at: p.x, in: bounds)
+            closePicker()
+            detailsUntil = 0
+            onCommand?("/effort " + EffortSlider.levels[i])
+            return
+        }
         if !compact, showingPicker, let picker {
             if let hit = pickerHits.first(where: { $0.1.contains(p) }) {
                 pickerPressed = (hit.0, CACurrentMediaTime())
@@ -411,6 +441,7 @@ final class MascotView: NSView {
         guard g.state == .began else { return }
         swallowTap = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
+        if !compact, showingPicker { return }   // a slow slide on the effort slider is not a long press
         if !compact, showingDetails, !showingPicker {
             switch detailsHit(g.location(in: self)) {
             case "model": openPicker(.effort); return
@@ -421,13 +452,21 @@ final class MascotView: NSView {
         onLongPress?()
     }
 
+    /// Clawd dresses for the model (crown for Opus, beret for Sonnet, sprout for Haiku, wizard hat for Fable).
+    static var outfitsOn: Bool {
+        get { UserDefaults.standard.object(forKey: "modelOutfits") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "modelOutfits") }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
+        Renderer.outfit = Self.outfitsOn ? Outfit.forModel(model.detailInfo().0?.model) : .none
         if !compact, showingPicker, let picker {
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, _) = model.detailInfo()
             let pressed = pickerPressed.flatMap { CACurrentMediaTime() - $0.1 < 0.2 ? $0.0 : nil }
-            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), pressed: pressed)
+            pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: picker.current(d), pressed: pressed,
+                                             effortIndex: slidingEffort, sliding: slidingEffort != nil)
         } else if showingDetails {
             if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
@@ -718,6 +757,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         controlsItem.target = self
         controlsItem.state = showControls ? .on : .off
         menu.addItem(controlsItem)
+        let outfits = menu.addItem(withTitle: "Outfit for the model", action: #selector(toggleOutfits(_:)), keyEquivalent: "")
+        outfits.target = self
+        outfits.state = MascotView.outfitsOn ? .on : .off
         menu.addItem(.separator())
         let previewMenu = NSMenu()
         for (title, m) in [("Idle", Mood.idle), ("Building", .working), ("Needs you", .waiting), ("Done + flag", .done)] {
@@ -735,6 +777,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     func menuWillOpen(_ menu: NSMenu) {
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+    }
+
+    @objc private func toggleOutfits(_ sender: NSMenuItem) {
+        MascotView.outfitsOn.toggle()
+        sender.state = MascotView.outfitsOn ? .on : .off
     }
 
     @objc private func toggleAuto(_ sender: NSMenuItem) {

@@ -31,6 +31,17 @@ struct Scene {
     var subtitle: String
 }
 
+/// What Clawd wears for the model the session uses (original pixel art, drawn like the body).
+enum Outfit: String, CaseIterable {
+    case none, opus, sonnet, haiku, fable
+
+    /// "claude-opus-5-5" → .opus; anything else → .none.
+    static func forModel(_ id: String?) -> Outfit {
+        guard let id = id?.lowercased() else { return .none }
+        return [Outfit.opus, .sonnet, .haiku, .fable].first { id.contains($0.rawValue) } ?? .none
+    }
+}
+
 // MARK: - Geometry & palette
 
 private enum G {
@@ -71,6 +82,13 @@ private enum C {
     static let flagDark = rgb(0x4A4A4A)   // visible on the black Touch Bar
     static let paper = rgb(0xF4F1EA)
     static let confetti: [CGColor] = [0xD97757, 0xF2C14E, 0x6FB7E8, 0x8BD17C, 0xE86FA8, 0xF4F1EA].map(rgb)
+    static let goldDark = rgb(0xC9962E)
+    static let beret = rgb(0x4F5DA8)
+    static let beretDark = rgb(0x3A4580)
+    static let leaf = rgb(0x8BD17C)
+    static let leafDark = rgb(0x5FA857)
+    static let wizard = rgb(0x7C5CBF)
+    static let wizardDark = rgb(0x5E4499)
 }
 
 // MARK: - Easing / helpers (GSAP-style)
@@ -359,7 +377,8 @@ private func flagCells(_ shape: FlagShape) -> [(Int, Int)] {
 
 /// How far up the view reaches: zooms out for the flag so the pole fits in the 30 pt bar.
 private func viewTop(_ sc: Scene) -> CGFloat {
-    guard sc.mood == .done else { return G.viewTop }
+    // With a hat on, keep a little more room above the head so it never leaves the bar mid-hop.
+    guard sc.mood == .done else { return Renderer.outfit == .none ? G.viewTop : G.viewTop - 16 }
     let celebrateTop: CGFloat = -80     // room for the reaching hand and the confetti
     if sc.t <= celebrateDuration { return celebrateTop }
     return CGFloat(lerp(Double(celebrateTop), -38, power2InOut(seg(sc.t - celebrateDuration, 0, 0.35))))
@@ -368,6 +387,8 @@ private func viewTop(_ sc: Scene) -> CGFloat {
 // MARK: - Renderer
 
 enum Renderer {
+    /// Set before drawing: what Clawd wears (follows the session's model).
+    static var outfit: Outfit = .none
     /// Draws the scene into `bounds` of a flipped view.
     static func draw(_ c: CGContext, bounds: CGRect, scene: Scene, compact: Bool) {
         let s0 = bounds.height / G.viewUnits
@@ -481,12 +502,43 @@ enum Renderer {
         }
         c.fill(G.body)
         drawEyes(c, p)
+        drawOutfit(c)
         bodyProp?(c)
         if let prop {
             c.saveGState(); applyArm(c, p.rArm, pivot: G.rPivot); prop(c); c.restoreGState()
         }
         c.restoreGState()
         c.restoreGState()
+    }
+
+    /// Hats sit on the head (body top is y = 0, the bar shows down to y = -21); drawn in the body's
+    /// transform, so they bob, lean and squash with Clawd. Blocks of ~5.5 units = half a body pixel.
+    private static func drawOutfit(_ c: CGContext) {
+        func fill(_ col: CGColor, _ rects: [CGRect]) { c.setFillColor(col); c.beginPath(); c.addRects(rects); c.fillPath() }
+        switch outfit {
+        case .none:
+            return
+        case .opus:     // a gold crown: band + three points, a darker rim and a clay gem
+            fill(C.gold, [CGRect(x: 27, y: -9, width: 53, height: 9),
+                          CGRect(x: 27, y: -19, width: 9, height: 10), CGRect(x: 49, y: -21, width: 9, height: 12),
+                          CGRect(x: 71, y: -19, width: 9, height: 10)])
+            fill(C.goldDark, [CGRect(x: 27, y: -3, width: 53, height: 3)])
+            fill(C.clay, [CGRect(x: 50.5, y: -8, width: 6, height: 5)])
+        case .sonnet:   // a poet's beret, tilted, with a little stem
+            fill(C.beret, [CGRect(x: 16, y: -8, width: 60, height: 8), CGRect(x: 24, y: -14, width: 46, height: 6),
+                           CGRect(x: 44, y: -19, width: 6, height: 5)])
+            fill(C.beretDark, [CGRect(x: 16, y: -3, width: 60, height: 3)])
+        case .haiku:    // a small sprout: stem and two leaves
+            fill(C.leafDark, [CGRect(x: 51, y: -17, width: 5, height: 17)])
+            fill(C.leaf, [CGRect(x: 37, y: -20, width: 14, height: 7), CGRect(x: 56, y: -27, width: 14, height: 7),
+                          CGRect(x: 44, y: -24, width: 7, height: 4)])
+        case .fable:    // a pointed wizard's hat, tip bent over, with a gold star
+            fill(C.wizard, [CGRect(x: 14, y: -6, width: 79, height: 6), CGRect(x: 29, y: -12, width: 49, height: 6),
+                            CGRect(x: 36, y: -18, width: 35, height: 6), CGRect(x: 43, y: -24, width: 21, height: 6),
+                            CGRect(x: 49, y: -30, width: 11, height: 6), CGRect(x: 58, y: -34, width: 9, height: 5)])
+            fill(C.wizardDark, [CGRect(x: 14, y: -2, width: 79, height: 2)])
+            fill(C.gold, [CGRect(x: 50, y: -16, width: 6, height: 7), CGRect(x: 47, y: -14, width: 12, height: 3)])
+        }
     }
 
     private static func drawEyes(_ c: CGContext, _ p: Pose) {

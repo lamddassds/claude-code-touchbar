@@ -17,6 +17,7 @@ enum DocRenderer {
         var details: SessionDetails? = nil
         var limits: Limits? = nil
         var picker: Picker? = nil
+        var outfit: Outfit = .opus
     }
 
     static func run(outDir: String) {
@@ -50,6 +51,10 @@ enum DocRenderer {
             Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .effort),
             Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Sent /compact")),
+            Shot(name: "outfit-opus", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Opus 5.5"), outfit: .opus),
+            Shot(name: "outfit-sonnet", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Sonnet 5.5"), outfit: .sonnet),
+            Shot(name: "outfit-haiku", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Haiku 5.5"), outfit: .haiku),
+            Shot(name: "outfit-fable", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Fable 5.2"), outfit: .fable),
             Shot(name: "paused", scene: Scene(mood: .idle, t: 2.0, title: "Ready", subtitle: "Waiting for your prompt"),
                  track: Music.Track(app: "Spotify", name: "Midnight Drive", artist: "Lofi Beats", playing: false)),
             Shot(name: "no-music", scene: Scene(mood: .idle, t: 2.6, title: "Ready", subtitle: "Waiting for your prompt"), track: nil),
@@ -87,6 +92,7 @@ enum DocRenderer {
                                                          subtitle: "Running a command · 1m \(Int(t) + 4)s"))) }
         for i in 0..<42 { let t = Double(i) / 10
             frames.append(Shot(name: "", scene: Scene(mood: .done, t: t, title: "Done!", subtitle: "Finished in 1m 12s"))) }
+        for i in frames.indices { frames[i].outfit = .opus }
         for (i, f) in frames.enumerated() {
             write(f, statusW: statusW, to: (outDir as NSString).appendingPathComponent(String(format: "%03d.png", i)))
         }
@@ -105,6 +111,7 @@ enum DocRenderer {
         ctx.scaleBy(x: scale, y: -scale)   // flipped, in points, like the views
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        Renderer.outfit = s.outfit
 
         let close = CloseView(frame: .zero)
         ctx.saveGState(); ctx.translateBy(x: 4, y: 0); close.draw(close.bounds); ctx.restoreGState()
