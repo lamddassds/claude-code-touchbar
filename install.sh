@@ -18,7 +18,7 @@ p = sys.argv[1]
 s = json.load(open(p))
 hooks = s.get("hooks", {})
 for ev in list(hooks):
-    hooks[ev] = [g for g in hooks[ev] if not any("claudebar-hook" in h.get("command", "") for h in g.get("hooks", []))]
+    hooks[ev] = [g for g in hooks[ev] if not any(("claudebar-hook" in h.get("command", "") or "claudebar-permission" in h.get("command", "")) for h in g.get("hooks", []))]
     if not hooks[ev]: del hooks[ev]
 if not hooks: s.pop("hooks", None)
 if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine")
@@ -46,6 +46,7 @@ cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
 chmod +x "$HOOK_DIR/claudebar-statusline.sh"
+cp hooks/claudebar-permission.py "$HOOK_DIR/claudebar-permission.py"
 
 mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"
@@ -64,12 +65,16 @@ wanted = [
     ("SessionEnd", None, "end"),
 ]
 hooks = s.setdefault("hooks", {})
+ours = lambda g: any(("claudebar-hook" in h.get("command", "") or "claudebar-permission" in h.get("command", "")) for h in g.get("hooks", []))
 for ev, matcher, st in wanted:
-    groups = [g for g in hooks.get(ev, []) if not any("claudebar-hook" in h.get("command", "") for h in g.get("hooks", []))]
+    groups = [g for g in hooks.get(ev, []) if not ours(g)]
     g = {"hooks": [{"type": "command", "command": cmd(st), "timeout": 5}]}
     if matcher: g = {"matcher": matcher, **g}
     groups.append(g)
     hooks[ev] = groups
+# Permission requests on the Touch Bar (Deny / Hold to Allow). It waits beside Claude's own dialog.
+hooks["PermissionRequest"] = [g for g in hooks.get("PermissionRequest", []) if not ours(g)] + [
+    {"hooks": [{"type": "command", "command": '/usr/bin/python3 "$HOME/.claude/claudebar/claudebar-permission.py"', "timeout": 60}]}]
 # Status line: only claim it if you don't already have one (it prints nothing).
 if "statusLine" not in s:
     s["statusLine"] = {"type": "command", "command": '"$HOME/.claude/claudebar/claudebar-statusline.sh"'}

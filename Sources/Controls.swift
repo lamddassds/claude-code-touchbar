@@ -223,7 +223,7 @@ enum Icons {
 // MARK: - The controls (right-aligned, so the bar keeps the quiet black space of the original)
 
 final class ControlsView: NSView {
-    enum Target { case prev, toggle, next, song, light, sound }
+    enum Target { case prev, toggle, next, song, light, sound, deny, allow, open }
     private struct Hit { var target: Target; var rect: CGRect }
     private struct Touch { var target: Target; var startX: CGFloat; var x: CGFloat; var moved: Bool; var startLevel: Float? }
 
@@ -231,6 +231,15 @@ final class ControlsView: NSView {
     static let width: CGFloat = 520
     /// While Claude needs you, the controls step back so "Needs you" is what you see.
     var dimmed = false
+    /// A Claude Code permission request: the controls make way for Deny / Hold to Allow.
+    var ask: StatusModel.Ask? { didSet { if ask?.id != oldValue?.id { cancelHold() } } }
+    var onAnswer: ((Bool) -> Void)?
+    var onOpenClaude: (() -> Void)?
+    private var holdStart: Double?
+    private var holdWork: DispatchWorkItem?
+    private static let holdTime = 0.6   // a stray brush of the bar can never approve anything
+    private static let german = Locale.preferredLanguages.first?.hasPrefix("de") == true
+    private static let buttonFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     private var hits: [Hit] = []
     private var touch: Touch?
@@ -256,7 +265,27 @@ final class ControlsView: NSView {
 
     /// Redraw every frame only while something moves; otherwise a few times a second catches changes from the keys.
     var isAnimating: Bool {
-        touch != nil || music.track?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
+        touch != nil || holdStart != nil || music.track?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
+    }
+
+    private func startHold() {
+        holdStart = CACurrentMediaTime()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.holdStart != nil, self.touch?.target == .allow else { return }
+            self.holdStart = nil
+            self.touch = nil
+            self.flash = (.allow, CACurrentMediaTime())
+            self.onAnswer?(true)
+            self.needsDisplay = true
+        }
+        holdWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdTime, execute: work)
+    }
+
+    private func cancelHold() {
+        holdWork?.cancel()
+        holdWork = nil
+        holdStart = nil
     }
 
     // MARK: Touch
@@ -268,6 +297,7 @@ final class ControlsView: NSView {
         let p = t.location(in: self)
         guard let h = hits.first(where: { $0.rect.insetBy(dx: -3, dy: -6).contains(p) }) else { return }
         touch = Touch(target: h.target, startX: p.x, x: p.x, moved: false, startLevel: level(h.target))
+        if h.target == .allow { startHold() }
         needsDisplay = true
     }
 
@@ -302,15 +332,18 @@ final class ControlsView: NSView {
         case .prev where inside: music.send(.previous)
         case .toggle where inside: music.send(.toggle)
         case .next where inside: music.send(.next)
-        default: break
+        case .deny where inside: onAnswer?(false)
+        case .open where inside: onOpenClaude?()
+        default: break   // .allow only fires after the hold, never on a quick tap
         }
+        cancelHold()
         flash = (tc.target, CACurrentMediaTime())
         touch = nil
         cache.at = 0
         needsDisplay = true
     }
 
-    override func touchesCancelled(with event: NSEvent) { touch = nil; needsDisplay = true }
+    override func touchesCancelled(with event: NSEvent) { cancelHold(); touch = nil; needsDisplay = true }
 
     // MARK: Drawing
 
@@ -319,6 +352,7 @@ final class ControlsView: NSView {
         let now = CACurrentMediaTime()
         if now - cache.at > 0.5 { cache = (now, Brightness.get(), Volume.get(), Volume.muted, Brightness.isNight) }
         hits.removeAll()
+        if let ask { drawPermission(c, ask, now: now); return }
         c.saveGState()
         if dimmed && touch == nil { c.setAlpha(0.3) }
         defer { c.restoreGState() }
@@ -340,6 +374,57 @@ final class ControlsView: NSView {
         x = glyph(c, .prev, Icons.prev, right: x - 2, w: 26, px: 1.5, color: Self.glyph)
         x -= 8
         song(c, right: x, player: player, playing: playing, now: now)
+    }
+
+    /// [ Deny ]  [ Hold to Allow ]  — or [ Open in Claude ] when the request is too long to judge on the bar.
+    private func drawPermission(_ c: CGContext, _ a: StatusModel.Ask, now: Double) {
+        let h = bounds.height
+        let allowW: CGFloat = 176, denyW: CGFloat = 116, gap: CGFloat = 8
+        let right = CGRect(x: bounds.maxX - 2 - allowW, y: 0, width: allowW, height: h)
+        let left = CGRect(x: right.minX - gap - denyW, y: 0, width: denyW, height: h)
+
+        // Deny: a plain plate, lights up under the finger.
+        plate(c, left, CGColor(gray: 1, alpha: lit(.deny) ? 0.34 : 0.2))
+        label(Self.german ? "Ablehnen" : "Deny", in: left, color: .white)
+        hits.append(Hit(target: .deny, rect: left))
+
+        if a.allowable {
+            // Allow: fills up green while you hold it; lifting early cancels.
+            plate(c, right, CGColor(srgbRed: 0.16, green: 0.36, blue: 0.21, alpha: 1))
+            if let s = holdStart {
+                let p = CGFloat(min(1, (now - s) / Self.holdTime))
+                c.saveGState()
+                c.addPath(CGPath(roundedRect: right, cornerWidth: 6, cornerHeight: 6, transform: nil))
+                c.clip()
+                c.setFillColor(CGColor(srgbRed: 0.30, green: 0.78, blue: 0.42, alpha: 1))
+                c.fill(CGRect(x: right.minX, y: 0, width: right.width * p, height: h))
+                c.restoreGState()
+            }
+            label(Self.german ? "Halten = Erlauben" : "Hold to Allow", in: right, color: .white)
+            hits.append(Hit(target: .allow, rect: right))
+        } else {
+            plate(c, right, CGColor(gray: 1, alpha: lit(.open) ? 0.34 : 0.2))
+            label(Self.german ? "In Claude ansehen" : "Open in Claude", in: right, color: NSColor(cgColor: Self.clay) ?? .white)
+            hits.append(Hit(target: .open, rect: right))
+        }
+
+        // What it wants, in Claude's colour, so you know what you're answering.
+        let tag = NSAttributedString(string: a.tool.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor(cgColor: Self.clay) ?? .orange])
+        let tw = tag.size().width
+        tag.draw(at: NSPoint(x: left.minX - 12 - tw, y: (h - tag.size().height) / 2))
+    }
+
+    private func plate(_ c: CGContext, _ r: CGRect, _ col: CGColor) {
+        c.setFillColor(col)
+        c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+    }
+
+    private func label(_ s: String, in r: CGRect, color: NSColor) {
+        let a = NSAttributedString(string: s, attributes: [.font: Self.buttonFont, .foregroundColor: color])
+        let sz = a.size()
+        a.draw(at: NSPoint(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2))
     }
 
     private func lit(_ t: Target) -> Bool {

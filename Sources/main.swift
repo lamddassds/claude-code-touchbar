@@ -32,12 +32,23 @@ enum PrivateTouchBar {
         unsafeBitCast(method_getImplementation(m), to: F.self)(NSTouchBar.self, sel, bar, trayId.rawValue as NSString)
     }
 
-    /// Placement 1 = the whole Touch Bar (the Control Strip folds away); used when our own controls are shown.
-    static func presentFullWidth(_ bar: NSTouchBar, trayId: NSTouchBarItem.Identifier) {
+    /// Placement 1 = the whole Touch Bar (the Control Strip folds away); 0 = next to the Control Strip.
+    /// Always pass it explicitly: once a bar was shown full width, the plain call keeps that placement.
+    static func present(_ bar: NSTouchBar, placement: Int64, trayId: NSTouchBarItem.Identifier) {
         let sel = NSSelectorFromString("presentSystemModalTouchBar:placement:systemTrayItemIdentifier:")
         guard let m = class_getClassMethod(NSTouchBar.self, sel) else { return present(bar, trayId: trayId) }
         typealias F = @convention(c) (AnyClass, Selector, NSTouchBar, Int64, NSString) -> Void
-        unsafeBitCast(method_getImplementation(m), to: F.self)(NSTouchBar.self, sel, bar, 1, trayId.rawValue as NSString)
+        unsafeBitCast(method_getImplementation(m), to: F.self)(NSTouchBar.self, sel, bar, placement, trayId.rawValue as NSString)
+    }
+
+    /// The real Touch Bar width in points: 1085 on 13"/15" MacBook Pros, 1004 on the 16".
+    static func screenWidth() -> CGFloat? {
+        guard let getMain = dlsym(dfr, "DFRTouchBarGetMain"), let getSize = dlsym(dfr, "DFRTouchBarGetScreenSize") else { return nil }
+        typealias Main = @convention(c) () -> UnsafeMutableRawPointer?
+        typealias Size = @convention(c) (UnsafeMutableRawPointer?) -> CGSize
+        guard let display = unsafeBitCast(getMain, to: Main.self)() else { return nil }
+        let w = unsafeBitCast(getSize, to: Size.self)(display).width
+        return w > 300 ? w : nil
     }
 
     static func minimize(_ bar: NSTouchBar) {
@@ -60,6 +71,11 @@ final class StatusModel {
     private(set) var mood: Mood = .idle
     private(set) var animStart = CACurrentMediaTime()
     private(set) var sessions: [Session] = []
+    /// Permission requests waiting for an answer (written by hooks/claudebar-permission.py).
+    struct Ask { var sid: String; var id: String; var t: Double; var tool: String; var summary: String; var allowable: Bool }
+    static let askDir = dir.deletingLastPathComponent().appendingPathComponent("ask")
+    private(set) var asks: [Ask] = []
+    private var answered: Set<String> = []
     private var lastPoll = 0.0
     private var preview: (mood: Mood, until: Double)?
     var onMoodChange: ((Mood) -> Void)?
@@ -69,6 +85,7 @@ final class StatusModel {
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        asks = Self.readAsks().filter { !answered.contains($0.id) }
         var m = computeMood()
         if let p = preview {
             if now < p.until { m = p.mood } else { preview = nil }
@@ -106,6 +123,31 @@ final class StatusModel {
         return out
     }
 
+    private static func readAsks() -> [Ask] {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(atPath: askDir.path) else { return [] }
+        let now = Date().timeIntervalSince1970
+        return files.filter { $0.hasSuffix(".json") && !$0.hasSuffix(".answer.json") && !$0.hasPrefix(".") }.compactMap { f in
+            guard let data = try? Data(contentsOf: askDir.appendingPathComponent(f)),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = o["id"] as? String, let t = o["t"] as? Double, now - t < 60 else { return nil }
+            return Ask(sid: String(f.dropLast(5)), id: id, t: t, tool: o["tool"] as? String ?? "",
+                       summary: o["summary"] as? String ?? "", allowable: o["allowable"] as? Bool ?? false)
+        }.sorted { $0.t < $1.t }
+    }
+
+    /// The request the bar is asking about: the oldest one still open.
+    var currentAsk: Ask? { asks.first }
+
+    /// Hands the answer to the waiting hook, which tells Claude Code. Claude's own dialog closes by itself.
+    func answer(_ a: Ask, allow: Bool) {
+        answered.insert(a.id)
+        asks.removeAll { $0.id == a.id }
+        let body = try? JSONSerialization.data(withJSONObject: ["id": a.id, "decision": allow ? "allow" : "deny"])
+        try? body?.write(to: Self.askDir.appendingPathComponent("\(a.sid).answer.json"), options: .atomic)
+        lastPoll = 0
+    }
+
     var working: [Session] {
         let now = Date().timeIntervalSince1970
         return sessions.filter { $0.state == "working" && now - $0.updated < Self.staleWorking }
@@ -117,7 +159,7 @@ final class StatusModel {
     }
 
     private func computeMood() -> Mood {
-        if !waiting.isEmpty { return .waiting }
+        if !waiting.isEmpty || !asks.isEmpty { return .waiting }
         if !working.isEmpty { return .working }
         if !done.isEmpty { return .done }
         return .idle
@@ -210,6 +252,10 @@ final class StatusModel {
         case .idle:
             return Scene(mood: .idle, t: t, title: "Ready", subtitle: "Waiting for your prompt")
         case .waiting:
+            if let a = currentAsk, !isPreview {   // say exactly what it wants, so you can decide on the bar
+                return Scene(mood: .waiting, t: t, title: "Needs you",
+                             subtitle: a.summary.isEmpty ? "\(a.tool) wants permission" : "\(a.tool) · \(a.summary)")
+            }
             let n = waiting.count
             return Scene(mood: .waiting, t: t, title: "Needs you",
                          subtitle: n > 1 ? "\(n) sessions are asking for permission" : "Claude is asking for permission")
@@ -277,6 +323,8 @@ final class MascotView: NSView {
     let model: StatusModel
     let compact: Bool
     var onTap: (() -> Void)?
+    /// Full bar: a tap on the words (not on the mascot) shows model / context; nil = whole view acts as `onTap`.
+    var onTextTap: (() -> Void)?
     var onLongPress: (() -> Void)?
     private var swallowTap = false
     /// Full bar only: show model / context / usage instead of the status text.
@@ -289,7 +337,7 @@ final class MascotView: NSView {
         self.compact = compact
         super.init(frame: NSRect(x: 0, y: 0, width: compact ? 46 : MascotView.fullWidth, height: 30))
         wantsLayer = true
-        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped))
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.allowedTouchTypes = .direct
         addGestureRecognizer(tap)
         let hold = NSPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -301,13 +349,16 @@ final class MascotView: NSView {
 
     /// 660 alone; narrower when the music / brightness / volume controls sit next to it.
     static var fullWidth: CGFloat = 660
-    static let fullWidthWithControls: CGFloat = 500
+    /// Set at launch from the real Touch Bar width (1085 pt on 13"/15", 1004 pt on 16").
+    static var fullWidthWithControls: CGFloat = 500
+    /// Where the mascot ends and the words begin on the full bar.
+    static let mascotZone: CGFloat = 84
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: compact ? 46 : Self.fullWidth, height: 30) }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ g: NSClickGestureRecognizer) {
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
-        onTap?()
+        if !compact, let onTextTap, g.location(in: self).x > Self.mascotZone { onTextTap() } else { onTap?() }
     }
 
     @objc private func held(_ g: NSPressGestureRecognizer) {
@@ -378,14 +429,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
     }
 
+    /// System prompts that bring their own Touch Bar buttons (Allow / Don't Allow, passwords, Touch ID, "Open anyway"…).
+    private static let promptApps: Set<String> = ["com.apple.UserNotificationCenter", "com.apple.SecurityAgent",
+        "com.apple.universalAccessAuthWarn", "com.apple.accessibility.universalAccessAuthWarn", "com.apple.CoreServicesUIAgent", "com.apple.coreautha", "com.apple.tccd"]
+    private static let promptOwners: Set<String> = ["UserNotificationCenter", "SecurityAgent", "universalAccessAuthWarn",
+        "CoreServicesUIAgent", "coreautha", "tccd"]
+
+    /// Any app's alert or permission dialog (they sit at the modal-panel window level), or a system prompt.
+    private static func dialogOnScreen() -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return list.contains { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me else { return false }
+            if (w[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.modalPanelWindow)) { return true }
+            if promptOwners.contains(w[kCGWindowOwnerName as String] as? String ?? "") { return true }
+            return promptApps.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
+        }
+    }
+
+    /// Steps aside while a screenshot tool or a dialog is up, so the Touch Bar shows *their* buttons
+    /// (Allow, Cancel, Options…), then comes back by itself.
     private func checkScreenshot() {
         let now = CACurrentMediaTime()
         guard now - lastScreenshotCheck > 0.4 else { return }
         lastScreenshotCheck = now
-        let on = Self.screenshotOnScreen()
+        let on = Self.screenshotOnScreen() || Self.dialogOnScreen()
         if on, !steppedAside {
             steppedAside = true
-            PrivateTouchBar.minimize(bar)
+            hideBar()
         } else if !on, steppedAside {
             steppedAside = false
             if keepShowing { showBar() }
@@ -402,6 +473,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         Renderer.workingTitleWidth = SpinnerVerbs.all
             .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }
             .max() ?? 82
+        // Fit the real bar: ✕ (32) + gaps, the controls, and the rest for Claude's status.
+        let screen = PrivateTouchBar.screenWidth() ?? 1085
+        MascotView.fullWidthWithControls = max(360, (screen - 32 - ControlsView.width - 33).rounded())
         MascotView.fullWidth = showControls ? MascotView.fullWidthWithControls : 660
         fullView = MascotView(model: model, compact: false)
         fullWidthConstraint = fullView.widthAnchor.constraint(equalToConstant: MascotView.fullWidth)
@@ -419,8 +493,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self?.showBar()
             self?.fullView.detailsUntil = CACurrentMediaTime() + 15
         }
+        // Full bar: tap Clawd = jump to Claude; tap the words (or hold anywhere) = model / context / usage.
         fullView.onTap = { [weak self] in self?.model.activateFocusApp() }
+        fullView.onTextTap = { [weak self] in self?.fullView.toggleDetails() }
         fullView.onLongPress = { [weak self] in self?.fullView.toggleDetails() }
+        controlsView.onAnswer = { [weak self] allow in
+            guard let self, let a = self.model.currentAsk else { return }
+            self.model.answer(a, allow: allow)
+        }
+        controlsView.onOpenClaude = { [weak self] in self?.model.activateFocusApp() }
 
         bar = NSTouchBar()
         bar.delegate = self
@@ -442,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         showBar()
 
         // Scriptable previews (same as menu bar icon → Preview animation), e.g. for recording demos:
-        // post the distributed notification "com.touchbarclaude.preview" with object idle|working|waiting|done.
+        // post the distributed notification "com.touchbarclaude.preview" with object idle|working|waiting|done|details|hide|show.
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(previewFromNotification(_:)),
             name: .init("com.touchbarclaude.preview"), object: nil, suspensionBehavior: .deliverImmediately)
 
@@ -459,13 +540,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if showControls {
             let dim = model.mood == .waiting
             if dim != controlsView.dimmed { controlsView.dimmed = dim; controlsView.needsDisplay = true }
+            let ask = model.currentAsk
+            if ask?.id != controlsView.ask?.id { controlsView.ask = ask; controlsView.needsDisplay = true }
             if controlsView.isAnimating || frameCount % 10 == 0 { controlsView.needsDisplay = true }
         }
     }
     private var frameCount = 0
 
     @objc func showBar() {
-        if showControls { PrivateTouchBar.presentFullWidth(bar, trayId: trayId) } else { PrivateTouchBar.present(bar, trayId: trayId) }
+        PrivateTouchBar.present(bar, placement: showControls ? 1 : 0, trayId: trayId)
     }
 
     @objc private func toggleControls(_ sender: NSMenuItem) {
@@ -478,7 +561,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         hideBar()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.showBar() }
     }
-    @objc func hideBar() { PrivateTouchBar.minimize(bar) }
+    /// Folding a full-width bar away can leave the Touch Bar blank with no way back, so put Clawd
+    /// back into the Control Strip every time (tap him there to bring the bar back).
+    @objc func hideBar() {
+        PrivateTouchBar.minimize(bar)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self else { return }
+            PrivateTouchBar.setControlStripPresence(self.trayId, true)
+        }
+    }
 
     @objc private func toggleKeep(_ sender: NSMenuItem) {
         keepShowing.toggle()
@@ -545,9 +636,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     @objc private func previewFromNotification(_ n: Notification) {
-        guard let raw = n.object as? String, let m = Mood(rawValue: raw) else { return }
-        showBar()
-        model.startPreview(m)
+        guard let raw = n.object as? String else { return }
+        switch raw {
+        case "details": showBar(); fullView.detailsUntil = CACurrentMediaTime() + 15   // same as holding the mascot
+        case "hide": hideBar()
+        case "show": showBar()
+        default:
+            guard let m = Mood(rawValue: raw) else { return }
+            showBar()
+            model.startPreview(m)
+        }
     }
 
     @objc private func preview(_ sender: NSMenuItem) {
@@ -572,3 +670,4 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+
