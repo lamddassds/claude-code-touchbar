@@ -153,8 +153,11 @@ enum DetailsRenderer {
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
     /// `ultra` / `fast`: whether those two switches (drawn at the right end) are on.
+    /// `showUltra` / `showFast`: only for models that can do them. `marks`: keys with a change waiting to be sent
+    /// ("model", "context", "ultra", "fast"), each gets a small orange dot.
     static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?,
-                     ultra: Bool = false, fast: Bool = false, now: Double = CACurrentMediaTime()) {
+                     ultra: Bool = false, fast: Bool = false, showUltra: Bool = true, showFast: Bool = true,
+                     marks: Set<String> = [], now: Double = CACurrentMediaTime()) {
         lastRects = [:]
         var x = bounds.minX + 54
         guard let d, d != SessionDetails() else {
@@ -163,8 +166,8 @@ enum DetailsRenderer {
             return
         }
         // The two switches take the right end of the bar; the chips share what's left.
-        let fastW = pillWidth("FAST", glyph: true), ultraW = pillWidth("ULTRA", glyph: false)
-        let reserved = fastW + ultraW + 8 + 14
+        let fastW = showFast ? pillWidth("FAST", glyph: true) : 0, ultraW = showUltra ? pillWidth("ULTRA", glyph: false) : 0
+        let reserved = fastW + ultraW + (showFast && showUltra ? 8 : 0) + (showFast || showUltra ? 14 : 0)
         let chipsMaxX = bounds.maxX - reserved
         var first = true
         func chip(_ label: String, _ value: String, gauge pct: Double? = nil, gaugeWidth: CGFloat = 32,
@@ -208,9 +211,23 @@ enum DetailsRenderer {
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
 
         // ULTRA (its letters flow through warm colours when on) and FAST (gold bolt when on).
-        let fastX = bounds.maxX - 4 - fastW
-        pill(c, key: "fast", text: "FAST", on: fast, x: fastX, w: fastW, bounds: bounds, glyph: Icons.bolt, flow: false, now: now)
-        pill(c, key: "ultra", text: "ULTRA", on: ultra, x: fastX - 8 - ultraW, w: ultraW, bounds: bounds, glyph: nil, flow: true, now: now)
+        var px = bounds.maxX - 4
+        if showFast {
+            px -= fastW
+            pill(c, key: "fast", text: "FAST", on: fast, x: px, w: fastW, bounds: bounds, glyph: Icons.bolt, flow: false, now: now)
+            px -= 8
+        }
+        if showUltra {
+            px -= ultraW
+            pill(c, key: "ultra", text: "ULTRA", on: ultra, x: px, w: ultraW, bounds: bounds, glyph: nil, flow: true, now: now)
+        }
+        // A small orange dot on each change that is waiting to be sent (when the details close).
+        c.setFillColor(CGColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1))
+        for key in marks {
+            guard let r = lastRects[key] else { continue }
+            let inner = key == "ultra" || key == "fast" ? r.insetBy(dx: 4, dy: 8) : r.insetBy(dx: 6, dy: 0)
+            c.fill(CGRect(x: inner.maxX - 5, y: inner.minY + 2, width: 4, height: 4))
+        }
     }
 
     private static let pillFont = NSFont.systemFont(ofSize: 10, weight: .bold)

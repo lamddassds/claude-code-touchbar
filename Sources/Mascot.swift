@@ -390,6 +390,8 @@ private func viewTop(_ sc: Scene) -> CGFloat {
 // MARK: - Renderer
 
 enum Renderer {
+    /// Where the "+N" of other running chats was drawn last (full bar), for taps.
+    static var othersRect: CGRect?
     /// Set before drawing: what Clawd wears (follows the session's model).
     static var outfit: Outfit = .none
     /// Draws the scene into `bounds` of a flipped view.
@@ -820,23 +822,25 @@ enum Renderer {
         // spinner verb plus "..."), so it doesn't jump as the words and dots change.
         let titleCol = sc.mood == .working ? workingTitleWidth : title.size().width
         let subX = x + titleCol + 10
-        let pipsW: CGFloat = sc.pips.count > 1 ? CGFloat(sc.pips.count) * 7 + 10 : 0
-        let subW = max(0, min(ceil(sub.size().width), maxX - subX - pipsW))
+        // Other running chats: a quiet "+N" at the right end, in the colour of the most urgent of them
+        // (gold asks, orange works, green just finished, grey idle). Tap it (or hold Clawd) for the overview.
+        othersRect = nil
+        let others = sc.pips.enumerated().filter { $0.offset != sc.focusPip }.map(\.element)
+        var plusW: CGFloat = 0
+        var plus: NSAttributedString?
+        if !others.isEmpty {
+            let urgent: Mood = others.contains(.waiting) ? .waiting : others.contains(.working) ? .working : others.contains(.done) ? .done : .idle
+            let col: CGColor = urgent == .working ? C.clay : urgent == .waiting ? C.gold : urgent == .done ? rgb(0x8BD17C) : CGColor(gray: 1, alpha: 0.45)
+            plus = NSAttributedString(string: "+\(others.count)", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor(cgColor: col) ?? .white])
+            plusW = ceil(plus!.size().width) + 16
+        }
+        let subW = max(0, min(ceil(sub.size().width), maxX - subX - plusW))
         sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: subW, height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        guard sc.pips.count > 1, let c = NSGraphicsContext.current?.cgContext else { return }
-        // Sessions: one pixel each, coloured by what it's doing; a line under the one on the bar.
-        var px = subX + subW + 10
-        let py = bounds.midY - 2
-        for (i, m) in sc.pips.enumerated() {
-            let col: CGColor = m == .working ? C.clay : m == .waiting ? C.gold : m == .done ? rgb(0x8BD17C) : CGColor(gray: 1, alpha: 0.32)
-            c.setFillColor(col)
-            c.fill(CGRect(x: px, y: py, width: 4, height: 4))
-            if i == sc.focusPip {
-                c.setFillColor(CGColor(gray: 1, alpha: 0.75))
-                c.fill(CGRect(x: px, y: py + 6, width: 4, height: 1))
-            }
-            px += 7
-        }
+        guard let plus else { return }
+        let px = maxX - plus.size().width - 2
+        plus.draw(at: NSPoint(x: px, y: bounds.midY - plus.size().height / 2))
+        othersRect = CGRect(x: maxX - max(32, plusW + 8), y: bounds.minY, width: max(32, plusW + 8), height: bounds.height)
     }
 }

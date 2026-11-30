@@ -20,6 +20,8 @@ enum DocRenderer {
         var outfit: Outfit = .opus
         var ultra = false
         var fast = false
+        var chats: [ChatItem]? = nil
+        var marks: Set<String> = []
         var chosen: String? = nil
         var pips: [Mood] = []
         var focusPip = -1
@@ -55,6 +57,16 @@ enum DocRenderer {
             Shot(name: "details-ultra", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh", contextTokens: 84_000, fast: true, project: "my-app", branch: "main"),
                  limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true),
+            Shot(name: "chats", scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""), chats: [
+                ChatItem(id: "a", mood: .working, model: "claude-opus-5-5", title: "Mac setup", shown: true),
+                ChatItem(id: "b", mood: .waiting, model: "claude-fable-5-2", title: "Website redesign", shown: false),
+                ChatItem(id: "c", mood: .idle, model: "claude-haiku-5-5", title: "Quick fix", shown: false)]),
+            Shot(name: "details-sonnet", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-sonnet-5-5", effort: "high", contextTokens: 41_000, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), outfit: .sonnet),
+            Shot(name: "details-pending", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh", contextTokens: 84_000, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true, marks: ["ultra", "fast"]),
             Shot(name: "model-picker", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model),
             Shot(name: "effort-picker", scene: Scene(mood: .idle, t: 0.9, title: "", subtitle: ""),
@@ -139,12 +151,16 @@ enum DocRenderer {
         ctx.saveGState()
         ctx.translateBy(x: 4 + 32 + 10, y: 0)
         let b = CGRect(x: 0, y: 0, width: sw, height: size.height)
-        if let p = s.picker {
+        if let chats = s.chats {
+            _ = SessionsRenderer.draw(ctx, bounds: b, items: chats, now: 2.0)
+        } else if let p = s.picker {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
             PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil)
         } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
-            DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits, ultra: s.ultra, fast: s.fast, now: 1.6)
+            DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits, ultra: s.ultra, fast: s.fast,
+                                 showUltra: ModelCaps.ultracode(d.model) || s.ultra, showFast: ModelCaps.fast(d.model) || s.fast,
+                                 marks: s.marks, now: 1.6)
         } else {
             Renderer.draw(ctx, bounds: b, scene: s.scene, compact: false)
         }

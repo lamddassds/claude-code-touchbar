@@ -43,6 +43,20 @@ enum KeyTyper {
         }
     }
 
+    /// The text already in the focused text box of the app in front, if macOS lets us read it (nil = unknown).
+    /// Used so a command is never typed after a draft: "e" + "/model fable" would go out as a message.
+    static func focusedText(of app: NSRunningApplication) -> String? {
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        // Electron apps (the Claude app) only expose their text boxes once asked to.
+        AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(f as! AXUIElement, kAXValueAttribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
     /// Waits (up to ~1 s) until no modifier key is held, so ⌘/⌃/⌥ can't turn the text into shortcuts.
     static func afterModifiersUp(_ action: @escaping () -> Void, waited: Int = 0) {
         let held = NSEvent.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -88,6 +102,81 @@ enum Picker: Equatable {
     }
 }
 
+/// What each model can do, from the model catalog Claude Code keeps on this Mac (~/.claude/cache/model-catalog,
+/// newest file): its name, whether it has fast mode, and its effort levels. Ultracode needs the "xhigh" level.
+/// Without a catalog it falls back to what Claude Code itself does: fast mode on Opus 5 / 4.8 and Fable 5.2,
+/// xhigh (so ultracode) on every 5.x model and Opus 4.7 / 4.8. Accepts a full model id or a family alias.
+/// (Ultracode also needs dynamic workflows on the account, which the bar can't see; that only shows when Claude refuses.)
+enum ModelCaps {
+    struct Entry { var id: String; var name: String; var fast: Bool; var efforts: [String] }
+    private static var cache: (at: Double, entries: [Entry]) = (-1000, [])
+    private static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/cache/model-catalog")
+
+    static func entries() -> [Entry] {
+        let now = CACurrentMediaTime()
+        if now - cache.at > 60 { cache = (now, load()) }
+        return cache.entries
+    }
+
+    private static func load() -> [Entry] {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        let newest = files.filter { $0.pathExtension == "json" }.max {
+            ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+                < ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }
+        guard let url = newest, let data = try? Data(contentsOf: url), let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        var out: [Entry] = []
+        func walk(_ o: Any) {
+            if let d = o as? [String: Any] {
+                if let id = d["id"] as? String, id.hasPrefix("claude-") {
+                    let caps = d["capabilities"] as? [String] ?? []
+                    let efforts = (d["runtime"] as? [String: Any])?["effort_levels"] as? [String] ?? []
+                    out.append(Entry(id: SessionDetails.baseModel(id), name: d["display_name"] as? String ?? d["name"] as? String ?? "",
+                                     fast: d["fast_mode"] != nil || caps.contains("fast_mode"), efforts: efforts))
+                }
+                d.values.forEach(walk)
+            } else if let a = o as? [Any] { a.forEach(walk) }
+        }
+        walk(root)
+        // A model can appear more than once (the full entry, and short references elsewhere): merge them.
+        var merged: [String: Entry] = [:]
+        for e in out {
+            var m = merged[e.id] ?? Entry(id: e.id, name: "", fast: false, efforts: [])
+            if m.name.isEmpty { m.name = e.name }
+            m.fast = m.fast || e.fast
+            if e.efforts.count > m.efforts.count { m.efforts = e.efforts }
+            merged[e.id] = m
+        }
+        return Array(merged.values)
+    }
+
+    /// The catalog entry for an id ("claude-fable-5-2") or a family alias ("fable" → its newest model).
+    static func entry(_ idOrFamily: String) -> Entry? {
+        let id = idOrFamily.hasPrefix("claude-") ? SessionDetails.baseModel(idOrFamily) : (ModelCatalog.latestID(idOrFamily) ?? idOrFamily)
+        return entries().first { $0.id == id }
+    }
+
+    static func fast(_ idOrFamily: String) -> Bool {
+        if let e = entry(idOrFamily) { return e.fast }
+        let id = idOrFamily.lowercased()
+        return ["opus-5", "opus-4-8", "fable-5-2", "mythos-5-2"].contains { id.contains($0) } || id == "opus"
+    }
+
+    /// Effort levels, with "ultracode" added where xhigh exists.
+    static func efforts(_ idOrFamily: String) -> [String] {
+        var levels = entry(idOrFamily)?.efforts ?? []
+        if levels.isEmpty {
+            let id = idOrFamily.lowercased()
+            let xhigh = id.range(of: "-5") != nil || ["opus-4-7", "opus-4-8", "haiku", "sonnet", "opus", "fable"].contains(id) || id.contains("opus-4-7") || id.contains("opus-4-8")
+            levels = xhigh ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high", "max"]
+        }
+        return levels.contains("xhigh") ? levels + ["ultracode"] : levels
+    }
+
+    static func ultracode(_ idOrFamily: String) -> Bool { efforts(idOrFamily).contains("ultracode") }
+}
+
 /// The models the picker offers: Haiku, Sonnet, Opus, Fable (small to big), each with the newest version
 /// Claude knows on this Mac ("Opus 5.5"), then any other family it finds. Picking sends the family alias
 /// (`/model opus`), which Claude Code resolves to the latest version, so the list keeps up by itself:
@@ -110,6 +199,7 @@ enum ModelCatalog {
 
     private static func knownIDs() -> [String] {
         var all = seen
+        if useFiles { all.formUnion(ModelCaps.entries().map(\.id)) }   // every model Claude Code knows here
         if useFiles {
             let now = CACurrentMediaTime()
             if now - files.at > 60 {
@@ -132,6 +222,11 @@ enum ModelCatalog {
         let parts = SessionDetails.baseModel(id).dropFirst(7).split(separator: "-").map(String.init)
         guard let family = parts.first(where: { !$0.isEmpty && $0.allSatisfy { $0.isLetter } }) else { return nil }
         return (family, parts.compactMap { Int($0) })
+    }
+
+    /// The newest model id known for a family ("opus" → "claude-opus-5-5").
+    static func latestID(_ family: String) -> String? {
+        knownIDs().filter { parse($0)?.family == family }.max { (parse($0)?.version ?? []).lexicographicallyPrecedes(parse($1)?.version ?? []) }
     }
 
     static func family(of id: String) -> String? {
@@ -225,6 +320,9 @@ enum PickerRenderer {
 enum EffortSlider {
     static let levels = ["low", "medium", "high", "xhigh", "max", "ultracode"]
     static let ultra = 5
+    /// Off for models that can't do ultracode: the slider then ends at max.
+    static var ultraAllowed = true
+    static var count: Int { ultraAllowed ? levels.count : ultra }
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let nameFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
     private static let nameFontOn = NSFont.systemFont(ofSize: 9.5, weight: .bold)
@@ -250,19 +348,19 @@ enum EffortSlider {
     /// Stops: low … max evenly, ultracode one step further plus a small gap.
     static func stopX(_ i: Int, _ t: CGRect) -> CGFloat {
         let gap: CGFloat = 14
-        let step = (t.width - 24 - gap) / CGFloat(levels.count - 1)
+        let step = (t.width - 24 - (ultraAllowed ? gap : 0)) / CGFloat(count - 1)
         return t.minX + 12 + step * CGFloat(i) + (i == ultra ? gap : 0)
     }
 
     static func index(at x: CGFloat, in bounds: CGRect) -> Int {
         let t = track(in: bounds)
-        return (0..<levels.count).min { abs(stopX($0, t) - x) < abs(stopX($1, t) - x) } ?? 0
+        return (0..<count).min { abs(stopX($0, t) - x) < abs(stopX($1, t) - x) } ?? 0
     }
 
     static func draw(_ c: CGContext, bounds: CGRect, index: Int?, sliding: Bool, now: Double = CACurrentMediaTime()) {
         let t = track(in: bounds)
         let y = bounds.minY + 10           // the track; the names sit under it
-        let sel = index ?? -1
+        let sel = min(index ?? -1, count - 1)
 
         // Track: a thin rounded line, lit up to the chosen stop; the bit to ultracode is its own piece.
         func line(_ a: CGFloat, _ b: CGFloat, _ col: CGColor) {
@@ -271,7 +369,7 @@ enum EffortSlider {
             c.fillPath()
         }
         line(stopX(0, t), stopX(ultra - 1, t), CGColor(gray: 1, alpha: 0.18))
-        line(stopX(ultra, t) - 2, stopX(ultra, t) + 2, CGColor(gray: 1, alpha: 0.18))
+        if ultraAllowed { line(stopX(ultra, t) - 2, stopX(ultra, t) + 2, CGColor(gray: 1, alpha: 0.18)) }
         if sel > 0 { line(stopX(0, t), stopX(min(sel, ultra - 1), t), clay) }
         if sel == ultra {   // the reach into ultracode flows
             let a = stopX(ultra - 1, t) + 4, b = stopX(ultra, t)
@@ -284,7 +382,7 @@ enum EffortSlider {
         }
 
         // Stops: round dots.
-        for k in 0..<levels.count {
+        for k in 0..<count {
             let on = k <= sel
             let col: CGColor = k == ultra ? flowColor(-now * 0.35, alpha: on ? 1 : 0.8).cgColor
                 : on ? clay : CGColor(gray: 1, alpha: 0.4)
@@ -293,7 +391,7 @@ enum EffortSlider {
         }
 
         // Names under the stops; ultracode's letters flow through the colours.
-        for k in 0..<levels.count {
+        for k in 0..<count {
             let on = k == sel
             let text = levels[k]
             let s = NSMutableAttributedString(string: text, attributes: [.font: on ? nameFontOn : nameFont,
