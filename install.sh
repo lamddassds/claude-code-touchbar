@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Touchbar Claude, puts it in ~/Applications, installs the Claude Code hooks and starts it.
 #   ./install.sh            build + install + hooks + launch   (run it again any time to update)
-#   ./install.sh --login    also start Touchbar Claude automatically when you log in
+#   ./install.sh --login    also start it at login and restart it if it ever crashes (remembered for updates)
 #   ./install.sh --uninstall
 set -e
 cd "$(dirname "$0")"
@@ -36,6 +36,13 @@ command -v swiftc >/dev/null 2>&1 || { echo "Swift not found. Install the Comman
 
 ./build.sh
 mkdir -p "$HOME/Applications"
+# Stop the running copy. If it's a login item, unload it first, or launchd would restart the old one.
+LOGIN=0
+[ "$1" = "--login" ] && LOGIN=1
+if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  LOGIN=1
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+fi
 pkill -x TouchbarClaude 2>/dev/null || true
 sleep 0.5
 rm -rf "$APP"
@@ -84,7 +91,8 @@ json.dump(s, open(p, "w"), indent=2)
 print("Hooks installed in", p)
 PY
 
-if [ "$1" = "--login" ]; then
+if [ "$LOGIN" = 1 ]; then
+  # Starts at login, and comes back by itself if it ever crashes. Quitting it from the menu keeps it quit.
   mkdir -p "$HOME/Library/LaunchAgents"
   cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -93,14 +101,13 @@ if [ "$1" = "--login" ]; then
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/TouchbarClaude</string></array>
   <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>5</integer>
   <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 PLIST
-  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$AGENT"
-  echo "Touchbar Claude will start at login."
-elif launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-  launchctl kickstart "gui/$(id -u)/$LABEL"   # already set to start at login: restart it the same way
+  echo "Touchbar Claude starts at login and restarts itself if it crashes."
 else
   open "$APP"
 fi

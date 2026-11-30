@@ -8,7 +8,7 @@ import AudioToolbox
 //
 //   ♫ Song · Artist   ⏮ ⏯ ⏭      ☀ ▮▮▮▯▯▯▯▯     🔊 ▮▮▯▯▯▯▯▯
 //   swipe the song = next / previous, tap it = open the player
-//   slide on ☀ / 🔊 = set the level, tap ☀ = night (very dim, tap again = back), tap 🔊 = mute
+//   slide on ☀ / 🔊 = set the level, tap ☀ = screen off (moon; tap again = back), tap 🔊 = mute
 
 // MARK: - Brightness (built-in display, private DisplayServices like the brightness keys)
 
@@ -18,8 +18,7 @@ enum Brightness {
     private typealias Set = @convention(c) (UInt32, Float) -> Int32
     private static let getF: Get? = dlsym(ds, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: Get.self) }
     private static let setF: Set? = dlsym(ds, "DisplayServicesSetBrightness").map { unsafeBitCast($0, to: Set.self) }
-    static let nightLevel: Float = 1 / 16
-    private static let restoreKey = "nightRestoreBrightness"
+    private static let restoreKey = "screenOffRestoreBrightness"
 
     /// The built-in panel if there is one (the Touch Bar Mac's own screen), else the main display.
     private static var display: UInt32 {
@@ -39,21 +38,19 @@ enum Brightness {
 
     static func set(_ v: Float) { _ = setF?(display, min(1, max(0, v))) }
 
-    /// Night is on while we remember a level to come back to and the screen is still that dim.
-    static var isNight: Bool {
-        guard UserDefaults.standard.object(forKey: restoreKey) != nil, let v = get() else { return false }
-        if v > nightLevel + 0.02 { UserDefaults.standard.removeObject(forKey: restoreKey); return false }   // turned up by hand
-        return true
-    }
+    /// The screen's backlight is off (brightness all the way down). Only then does the sun turn into the moon.
+    static func isOff(_ v: Float?) -> Bool { (v ?? 1) <= 0.004 }
 
-    static func toggleNight() {
+    /// Tap on ☀: screen off (moon). Tap on the moon: back to the brightness you had.
+    static func toggleScreenOff() {
         let d = UserDefaults.standard
-        if isNight, let back = d.object(forKey: restoreKey) as? Float {
-            set(back)
+        guard let v = get() else { return }
+        if isOff(v) {
+            set(d.object(forKey: restoreKey) as? Float ?? 0.5)
             d.removeObject(forKey: restoreKey)
-        } else if let v = get() {
-            d.set(max(v, 0.3), forKey: restoreKey)
-            set(nightLevel)
+        } else {
+            d.set(max(v, 1 / 16), forKey: restoreKey)
+            set(0)
         }
     }
 }
@@ -113,6 +110,9 @@ final class Music: NSObject {
     enum Command { case toggle, next, previous }
 
     private(set) var track: Track?
+    /// For `--render` (README pictures): pretend this song is playing.
+    static var demo: Track?
+    var current: Track? { Self.demo ?? track }
     private(set) var changedAt = 0.0
     /// Did the system media command reach the player? Remembered, so a dead path is tried only once.
     private var systemPathWorks: Bool? {
@@ -148,6 +148,7 @@ final class Music: NSObject {
 
     /// The player that's open: the one we last heard from, else whichever runs (Spotify first).
     var runningPlayer: String? {
+        if let d = Self.demo { return d.app }
         if let t = track {
             if Self.isRunning(t.app) { return t.app }
             track = nil   // the player quit: forget its song, so a fresh start doesn't show an old one
@@ -203,6 +204,9 @@ enum Icons {
     static let speaker = ["...#...", "..##...", "####.#.", "####.#.", "####.#.", "..##...", "...#..."]
     static let speakerMuted = ["...#...", "..##...", "####.#.#", "####..#.", "####.#.#", "..##...", "...#..."]
     static let note = ["..#####", "..#...#", "..#...#", "..#...#", "###.###", "###.###"]
+    static let check = ["......#", ".....##", "#...##.", "##.##..", ".###...", "..#...."]
+    static let cross = ["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"]
+    static let arrow = ["..####", "....##", "...#.#", "..#..#", ".#....", "#....."]
 
     /// Draws `rows` centred on `center` in a flipped context, `px` points per pixel.
     static func draw(_ c: CGContext, _ rows: [String], center: CGPoint, px: CGFloat, color: CGColor) {
@@ -231,6 +235,9 @@ final class ControlsView: NSView {
     static let width: CGFloat = 520
     /// While Claude needs you, the controls step back so "Needs you" is what you see.
     var dimmed = false
+    /// For `--render`: fixed levels instead of the real ones, and how far a hold on Allow has filled.
+    static var demo: (bri: Float?, vol: Float?, muted: Bool)?
+    var demoHold: CGFloat?
     /// A Claude Code permission request: the controls make way for Deny / Hold to Allow.
     var ask: StatusModel.Ask? { didSet { if ask?.id != oldValue?.id { cancelHold() } } }
     var onAnswer: ((Bool) -> Void)?
@@ -238,8 +245,6 @@ final class ControlsView: NSView {
     private var holdStart: Double?
     private var holdWork: DispatchWorkItem?
     private static let holdTime = 0.6   // a stray brush of the bar can never approve anything
-    private static let german = Locale.preferredLanguages.first?.hasPrefix("de") == true
-    private static let buttonFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     private var hits: [Hit] = []
     private var touch: Touch?
@@ -265,7 +270,7 @@ final class ControlsView: NSView {
 
     /// Redraw every frame only while something moves; otherwise a few times a second catches changes from the keys.
     var isAnimating: Bool {
-        touch != nil || holdStart != nil || music.track?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
+        touch != nil || holdStart != nil || music.current?.playing == true || (flash.map { CACurrentMediaTime() - $0.1 < 0.3 } ?? false)
     }
 
     private func startHold() {
@@ -323,7 +328,7 @@ final class ControlsView: NSView {
         let dx = end.x - tc.startX
         let inside = hits.first { $0.target == tc.target }.map { $0.rect.insetBy(dx: -6, dy: -8).contains(end) } ?? false
         switch tc.target {
-        case .light where !tc.moved: Brightness.toggleNight()
+        case .light where !tc.moved: Brightness.toggleScreenOff()
         case .sound where !tc.moved: Volume.muted.toggle()
         case .song:
             if dx <= -Self.swipePoints { music.send(.next) }
@@ -350,7 +355,8 @@ final class ControlsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let now = CACurrentMediaTime()
-        if now - cache.at > 0.5 { cache = (now, Brightness.get(), Volume.get(), Volume.muted, Brightness.isNight) }
+        if let d = Self.demo { cache = (now, d.bri, d.vol, d.muted, Brightness.isOff(d.bri)) }
+        else if now - cache.at > 0.5 { let b = Brightness.get(); cache = (now, b, Volume.get(), Volume.muted, Brightness.isOff(b)) }
         hits.removeAll()
         if let ask { drawPermission(c, ask, now: now); return }
         c.saveGState()
@@ -368,7 +374,7 @@ final class ControlsView: NSView {
         // Music only while a player is open; otherwise the bar stays as calm as the plain status.
         guard let player = music.runningPlayer else { return }
         x -= 20
-        let playing = music.track?.playing == true
+        let playing = music.current?.playing == true
         x = glyph(c, .next, Icons.next, right: x, w: 26, px: 1.5, color: Self.glyph)
         x = glyph(c, .toggle, playing ? Icons.pause : Icons.play, right: x - 2, w: 28, px: 2, color: Self.clay)
         x = glyph(c, .prev, Icons.prev, right: x - 2, w: 26, px: 1.5, color: Self.glyph)
@@ -376,55 +382,49 @@ final class ControlsView: NSView {
         song(c, right: x, player: player, playing: playing, now: now)
     }
 
-    /// [ Deny ]  [ Hold to Allow ]  — or [ Open in Claude ] when the request is too long to judge on the bar.
+    /// In the same quiet pixel style as the other controls, no plates:
+    ///   BASH   ✗ Deny     ✓ Allow ▯▯▯▯▯▯▯▯   (hold: the 8 segments fill green, then it allows)
+    ///   or ✗ Deny  ↗ Open in Claude  when the request is too long to judge on the bar.
     private func drawPermission(_ c: CGContext, _ a: StatusModel.Ask, now: Double) {
-        let h = bounds.height
-        let allowW: CGFloat = 176, denyW: CGFloat = 116, gap: CGFloat = 8
-        let right = CGRect(x: bounds.maxX - 2 - allowW, y: 0, width: allowW, height: h)
-        let left = CGRect(x: right.minX - gap - denyW, y: 0, width: denyW, height: h)
-
-        // Deny: a plain plate, lights up under the finger.
-        plate(c, left, CGColor(gray: 1, alpha: lit(.deny) ? 0.34 : 0.2))
-        label(Self.german ? "Ablehnen" : "Deny", in: left, color: .white)
-        hits.append(Hit(target: .deny, rect: left))
-
+        let green = CGColor(srgbRed: 0.42, green: 0.82, blue: 0.48, alpha: 1)
+        var x = bounds.maxX - 2
         if a.allowable {
-            // Allow: fills up green while you hold it; lifting early cancels.
-            plate(c, right, CGColor(srgbRed: 0.16, green: 0.36, blue: 0.21, alpha: 1))
-            if let s = holdStart {
-                let p = CGFloat(min(1, (now - s) / Self.holdTime))
-                c.saveGState()
-                c.addPath(CGPath(roundedRect: right, cornerWidth: 6, cornerHeight: 6, transform: nil))
-                c.clip()
-                c.setFillColor(CGColor(srgbRed: 0.30, green: 0.78, blue: 0.42, alpha: 1))
-                c.fill(CGRect(x: right.minX, y: 0, width: right.width * p, height: h))
-                c.restoreGState()
-            }
-            label(Self.german ? "Halten = Erlauben" : "Hold to Allow", in: right, color: .white)
-            hits.append(Hit(target: .allow, rect: right))
+            let p = demoHold ?? holdStart.map { CGFloat(min(1, (now - $0) / Self.holdTime)) } ?? (lit(.allow) ? 1 : 0)
+            x = action(c, .allow, glyph: Icons.check, glyphColor: green, text: "Allow", right: x, progress: p, fill: green)
         } else {
-            plate(c, right, CGColor(gray: 1, alpha: lit(.open) ? 0.34 : 0.2))
-            label(Self.german ? "In Claude ansehen" : "Open in Claude", in: right, color: NSColor(cgColor: Self.clay) ?? .white)
-            hits.append(Hit(target: .open, rect: right))
+            x = action(c, .open, glyph: Icons.arrow, glyphColor: Self.clay, text: "Open in Claude", right: x, progress: nil, fill: nil)
         }
+        x = action(c, .deny, glyph: Icons.cross, glyphColor: Self.glyph, text: "Deny", right: x - 12, progress: nil, fill: nil)
 
         // What it wants, in Claude's colour, so you know what you're answering.
         let tag = NSAttributedString(string: a.tool.uppercased(), attributes: [
             .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor(cgColor: Self.clay) ?? .orange])
-        let tw = tag.size().width
-        tag.draw(at: NSPoint(x: left.minX - 12 - tw, y: (h - tag.size().height) / 2))
+        let ts = tag.size()
+        tag.draw(at: NSPoint(x: x - 16 - ts.width, y: (bounds.height - ts.height) / 2))
     }
 
-    private func plate(_ c: CGContext, _ r: CGRect, _ col: CGColor) {
-        c.setFillColor(col)
-        c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
-        c.fillPath()
-    }
-
-    private func label(_ s: String, in r: CGRect, color: NSColor) {
-        let a = NSAttributedString(string: s, attributes: [.font: Self.buttonFont, .foregroundColor: color])
-        let sz = a.size()
-        a.draw(at: NSPoint(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2))
+    /// Glyph + word (+ optional 8-segment hold meter), right-aligned at `right`. Returns its left edge.
+    private func action(_ c: CGContext, _ t: Target, glyph: [String], glyphColor: CGColor, text: String,
+                        right: CGFloat, progress: CGFloat?, fill: CGColor?) -> CGFloat {
+        let word = NSAttributedString(string: text, attributes: [.font: Self.songFont, .foregroundColor: NSColor(white: 1, alpha: 0.9)])
+        let ws = word.size()
+        let segW: CGFloat = 3, gap: CGFloat = 1.5, segs = 8
+        let meterW = progress == nil ? 0 : CGFloat(segs) * segW + CGFloat(segs - 1) * gap + 8
+        let w = 8 + 14 + 7 + ceil(ws.width) + meterW + 10
+        let r = CGRect(x: right - w, y: 2, width: w, height: bounds.height - 4)
+        if lit(t) { highlight(c, r) }
+        Icons.draw(c, glyph, center: CGPoint(x: r.minX + 8 + 7, y: r.midY), px: 2, color: glyphColor)
+        word.draw(at: NSPoint(x: r.minX + 8 + 14 + 7, y: r.midY - ws.height / 2))
+        if let progress, let fill {
+            let filled = Int((progress * CGFloat(segs)).rounded(.down))
+            let bx = r.minX + 8 + 14 + 7 + ceil(ws.width) + 8, by = r.midY - 4
+            for i in 0..<segs {
+                c.setFillColor(i < filled ? fill : CGColor(gray: 1, alpha: 0.16))
+                c.fill(CGRect(x: bx + CGFloat(i) * (segW + gap), y: by, width: segW, height: 8))
+            }
+        }
+        hits.append(Hit(target: t, rect: CGRect(x: r.minX, y: 0, width: r.width, height: bounds.height)))
+        return r.minX
     }
 
     private func lit(_ t: Target) -> Bool {
@@ -483,7 +483,7 @@ final class ControlsView: NSView {
 
     /// ♫ Song · Artist, right-aligned before the buttons; the note bobs while it plays.
     private func song(_ c: CGContext, right: CGFloat, player: String, playing: Bool, now: Double) {
-        let t = music.track
+        let t = music.current
         let name = (t?.name.isEmpty == false ? t!.name : player)
         let artist = t?.artist ?? ""
         let s = NSMutableAttributedString(string: name, attributes: [

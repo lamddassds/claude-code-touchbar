@@ -665,6 +665,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 }
 
 // `TouchbarClaude --version` style CLI flags are not needed; just run the app.
+// `TouchbarClaude --render <folder>`: draw every state into PNGs (README pictures), then quit.
+if let i = CommandLine.arguments.firstIndex(of: "--render-frames"), i + 1 < CommandLine.arguments.count {
+    DocRenderer.runFrames(outDir: CommandLine.arguments[i + 1])
+    exit(0)
+}
+if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine.arguments.count {
+    DocRenderer.run(outDir: CommandLine.arguments[i + 1])
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

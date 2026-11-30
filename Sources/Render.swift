@@ -1,0 +1,129 @@
+import Cocoa
+
+/// `TouchbarClaude --render <folder>` draws every state of the bar into PNGs (2170 × 60, the size of a
+/// Touch Bar screenshot) without using the real Touch Bar. The README pictures come from here.
+enum DocRenderer {
+    static let size = CGSize(width: 1085, height: 30)
+
+    struct Shot {
+        var name: String
+        var scene: Scene
+        var ask: StatusModel.Ask? = nil
+        var hold: CGFloat? = nil
+        var track: Music.Track? = Music.Track(app: "Spotify", name: "Midnight Drive", artist: "Lofi Beats", playing: true)
+        var bri: Float = 0.62
+        var vol: Float = 0.44
+        var muted = false
+        var details: SessionDetails? = nil
+        var limits: Limits? = nil
+    }
+
+    static func run(outDir: String) {
+        _ = NSApplication.shared
+        let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        Renderer.workingTitleWidth = SpinnerVerbs.all
+            .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }.max() ?? 82
+        let statusW = (size.width - 32 - ControlsView.width - 33).rounded()
+        func ask(_ summary: String, _ ok: Bool) -> StatusModel.Ask {
+            StatusModel.Ask(sid: "demo", id: "demo", t: 0, tool: "Bash", summary: summary, allowable: ok)
+        }
+        let now = Date().timeIntervalSince1970
+        let shots: [Shot] = [
+            Shot(name: "ready", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Waiting for your prompt")),
+            Shot(name: "working", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s")),
+            Shot(name: "working-2", scene: Scene(mood: .working, t: 5.3, title: "Clauding..", subtitle: "Running a command · 4m 2s · 2 sessions")),
+            Shot(name: "needs-you", scene: Scene(mood: .waiting, t: 0.6, title: "Needs you", subtitle: "Bash · npm test"),
+                 ask: ask("npm test", true)),
+            Shot(name: "hold-to-allow", scene: Scene(mood: .waiting, t: 1.1, title: "Needs you", subtitle: "Bash · npm test"),
+                 ask: ask("npm test", true), hold: 0.63),
+            Shot(name: "open-in-claude", scene: Scene(mood: .waiting, t: 1.6, title: "Needs you",
+                 subtitle: "Bash · git add -A && git commit -m \"ship it\" && git push --force"),
+                 ask: ask("git add -A && git commit -m \"ship it\" && git push --force", false)),
+            Shot(name: "done", scene: Scene(mood: .done, t: 0.7, title: "Done!", subtitle: "Finished in 3m 12s")),
+            Shot(name: "done-flag", scene: Scene(mood: .done, t: 4.2, title: "Done!", subtitle: "Finished in 3m 12s")),
+            Shot(name: "details", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 84_000, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400, contextLimit: 200_000)),
+            Shot(name: "paused", scene: Scene(mood: .idle, t: 2.0, title: "Ready", subtitle: "Waiting for your prompt"),
+                 track: Music.Track(app: "Spotify", name: "Midnight Drive", artist: "Lofi Beats", playing: false)),
+            Shot(name: "no-music", scene: Scene(mood: .idle, t: 2.6, title: "Ready", subtitle: "Waiting for your prompt"), track: nil),
+            Shot(name: "screen-off", scene: Scene(mood: .idle, t: 3.1, title: "Ready", subtitle: "Waiting for your prompt"), bri: 0),
+            Shot(name: "muted", scene: Scene(mood: .idle, t: 3.6, title: "Ready", subtitle: "Waiting for your prompt"), muted: true),
+        ]
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        for s in shots { write(s, statusW: statusW, to: (outDir as NSString).appendingPathComponent(s.name + ".png")) }
+        print("Rendered \(shots.count) pictures to \(outDir)")
+    }
+
+    /// `--render-frames <folder>`: numbered frames (10 per second) of a short story for the README GIF:
+    /// ready → working → Claude asks → you hold Allow → working → done.
+    static func runFrames(outDir: String) {
+        _ = NSApplication.shared
+        let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        Renderer.workingTitleWidth = SpinnerVerbs.all
+            .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }.max() ?? 82
+        let statusW = (size.width - 32 - ControlsView.width - 33).rounded()
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let ask = StatusModel.Ask(sid: "demo", id: "demo", t: 0, tool: "Bash", summary: "npm test", allowable: true)
+        var frames: [Shot] = []
+        func dots(_ t: Double) -> String { String(repeating: ".", count: Int(t * 2.5) % 4) }
+        for i in 0..<20 { let t = Double(i) / 10
+            frames.append(Shot(name: "", scene: Scene(mood: .idle, t: t, title: "Ready", subtitle: "Waiting for your prompt"))) }
+        for i in 0..<32 { let t = Double(i) / 10
+            frames.append(Shot(name: "", scene: Scene(mood: .working, t: t, title: (t < 1.6 ? "Hustling" : "Clauding") + dots(t),
+                                                         subtitle: "Editing files · \(Int(t) + 41)s"))) }
+        for i in 0..<26 { let t = Double(i) / 10
+            let hold: CGFloat? = t < 1.4 ? nil : min(1, CGFloat((t - 1.4) / 0.6))
+            frames.append(Shot(name: "", scene: Scene(mood: .waiting, t: t, title: "Needs you", subtitle: "Bash · npm test"),
+                               ask: ask, hold: hold)) }
+        for i in 0..<14 { let t = Double(i) / 10
+            frames.append(Shot(name: "", scene: Scene(mood: .working, t: t, title: "Running" + dots(t),
+                                                         subtitle: "Running a command · 1m \(Int(t) + 4)s"))) }
+        for i in 0..<42 { let t = Double(i) / 10
+            frames.append(Shot(name: "", scene: Scene(mood: .done, t: t, title: "Done!", subtitle: "Finished in 1m 12s"))) }
+        for (i, f) in frames.enumerated() {
+            write(f, statusW: statusW, to: (outDir as NSString).appendingPathComponent(String(format: "%03d.png", i)))
+        }
+        print("Rendered \(frames.count) frames to \(outDir)")
+    }
+
+    private static func write(_ s: Shot, statusW: CGFloat, to path: String) {
+        let scale: CGFloat = 2
+        let W = Int(size.width * scale), H = Int(size.height * scale)
+        guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        ctx.translateBy(x: 0, y: CGFloat(H))
+        ctx.scaleBy(x: scale, y: -scale)   // flipped, in points, like the views
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+
+        let close = CloseView(frame: .zero)
+        ctx.saveGState(); ctx.translateBy(x: 4, y: 0); close.draw(close.bounds); ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.translateBy(x: 4 + 32 + 10, y: 0)
+        let b = CGRect(x: 0, y: 0, width: statusW, height: size.height)
+        if let d = s.details {
+            Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
+            DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits)
+        } else {
+            Renderer.draw(ctx, bounds: b, scene: s.scene, compact: false)
+        }
+        ctx.restoreGState()
+
+        Music.demo = s.track
+        ControlsView.demo = (s.bri, s.vol, s.muted)
+        let cv = ControlsView(frame: .zero)
+        cv.ask = s.ask
+        cv.demoHold = s.hold
+        ctx.saveGState(); ctx.translateBy(x: size.width - ControlsView.width - 4, y: 0); cv.draw(cv.bounds); ctx.restoreGState()
+
+        NSGraphicsContext.restoreGraphicsState()
+        guard let img = ctx.makeImage(),
+              let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: path))
+    }
+}
