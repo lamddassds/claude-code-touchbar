@@ -25,6 +25,7 @@ enum DocRenderer {
         var chosen: String? = nil
         var pips: [Mood] = []
         var focusPip = -1
+        var meter: [(String, Double)] = []
     }
 
     static func run(outDir: String) {
@@ -38,9 +39,14 @@ enum DocRenderer {
             StatusModel.Ask(sid: "demo", id: "demo", t: 0, tool: "Bash", summary: summary, allowable: ok)
         }
         let now = Date().timeIntervalSince1970
+        PlanUsage.useDemo(PlanUsage.Snapshot(session: .init(pct: 34, reset: now + 2 * 3600 + 900),
+                                             week: .init(pct: 12, reset: now + 4 * 86400 + 6 * 3600),
+                                             scoped: [.init(name: "Fable", pct: 99, reset: now + 4 * 86400 + 6 * 3600)], at: Date()))
         let shots: [Shot] = [
-            Shot(name: "ready", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Waiting for your prompt")),
-            Shot(name: "working", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s")),
+            Shot(name: "ready", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Waiting for your prompt"), meter: [("5H", 34)]),
+            Shot(name: "working", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s"), meter: [("5H", 34)]),
+            Shot(name: "usage-meter", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Waiting for your prompt"),
+                 outfit: .fable, meter: [("WEEK", 68), ("FABLE", 99)]),
             Shot(name: "working-2", scene: Scene(mood: .working, t: 5.3, title: "Clauding..", subtitle: "Running a command · 4m 2s · 2 sessions")),
             Shot(name: "needs-you", scene: Scene(mood: .waiting, t: 0.6, title: "Needs you", subtitle: "Bash · npm test"),
                  ask: ask("npm test", true)),
@@ -52,8 +58,16 @@ enum DocRenderer {
             Shot(name: "done", scene: Scene(mood: .done, t: 0.7, title: "Done!", subtitle: "Finished in 3m 12s")),
             Shot(name: "done-flag", scene: Scene(mood: .done, t: 4.2, title: "Done!", subtitle: "Finished in 3m 12s")),
             Shot(name: "details", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
-                 details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 84_000, project: "my-app", branch: "main"),
-                 limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400, contextLimit: 200_000)),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 184_000, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400, contextLimit: 1_000_000)),
+            Shot(name: "usage", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-opus-5-5", effort: "high", contextTokens: 184_000, project: "my-app", branch: "main"),
+                 limits: Limits(fiveHour: 34, fiveReset: now + 2 * 3600 + 900, week: 12, weekReset: now + 4 * 86400 + 6 * 3600, contextLimit: 1_000_000),
+                 picker: .usage),
+            Shot(name: "usage-fable", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
+                 details: SessionDetails(model: "claude-fable-5-2", effort: "high", contextTokens: 612_000, project: "my-app", branch: "main"),
+                 limits: Limits(week: 68, weekReset: now + 4 * 86400 + 6 * 3600, contextLimit: 1_000_000),
+                 picker: .usage, outfit: .fable),
             Shot(name: "details-ultra", scene: Scene(mood: .idle, t: 0.4, title: "", subtitle: ""),
                  details: SessionDetails(model: "claude-opus-5-5", effort: "xhigh", contextTokens: 84_000, fast: true, project: "my-app", branch: "main"),
                  limits: Limits(fiveHour: nil, fiveReset: nil, week: nil, weekReset: nil, contextLimit: 200_000), ultra: true, fast: true),
@@ -144,6 +158,7 @@ enum DocRenderer {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         Renderer.outfit = s.outfit
+        Renderer.usageItems = s.meter
 
         let close = CloseView(frame: .zero)
         ctx.saveGState(); ctx.translateBy(x: 4, y: 0); close.draw(close.bounds); ctx.restoreGState()
@@ -162,7 +177,8 @@ enum DocRenderer {
             let model = s.details?.model ?? ""
             EffortSlider.ultraAllowed = ModelCaps.ultracode(model)
             PickerRenderer.draw(ctx, bounds: b, picker: p, current: p.current(s.details), chosen: s.chosen, pressed: nil,
-                                fast: ModelCaps.fast(model) ? s.fast : nil, fastMark: s.marks.contains("fast"), now: 1.6)
+                                fast: ModelCaps.fast(model) ? s.fast : nil, fastMark: s.marks.contains("fast"),
+                                details: s.details, limits: s.limits, now: 1.6)
         } else if let d = s.details {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)
             DetailsRenderer.draw(ctx, bounds: b, details: d, limits: s.limits, ultra: s.ultra, fast: s.fast,

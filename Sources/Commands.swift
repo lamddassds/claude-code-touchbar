@@ -82,12 +82,15 @@ enum ClaudeApps {
 /// The pickers the details view opens: models (tap MODEL) and effort levels (hold MODEL).
 enum Picker: Equatable {
     case model, effort
+    /// Context and plan usage, big, with a Compact button (tap CONTEXT, or the usage meter).
+    case usage
 
-    var label: String { self == .model ? "MODEL" : "EFFORT" }
+    var label: String { self == .model ? "MODEL" : self == .effort ? "EFFORT" : "USAGE" }
     var options: [(value: String, title: String)] {
         switch self {
         case .model: return ModelCatalog.options()
         case .effort: return EffortSlider.levels.map { ($0, $0) }
+        case .usage: return []
         }
     }
     func command(_ value: String) -> String { (self == .model ? "/model " : "/effort ") + value }
@@ -98,6 +101,7 @@ enum Picker: Equatable {
         switch self {
         case .model: return ModelCatalog.family(of: d.model)
         case .effort: return d.effort.isEmpty ? nil : d.effort.lowercased()
+        case .usage: return nil
         }
     }
 }
@@ -108,7 +112,7 @@ enum Picker: Equatable {
 /// xhigh (so ultracode) on every 5.x model and Opus 4.7 / 4.8. Accepts a full model id or a family alias.
 /// (Ultracode also needs dynamic workflows on the account, which the bar can't see; that only shows when Claude refuses.)
 enum ModelCaps {
-    struct Entry { var id: String; var name: String; var fast: Bool; var efforts: [String] }
+    struct Entry { var id: String; var name: String; var fast: Bool; var efforts: [String]; var context: Int? = nil }
     private static var cache: (at: Double, entries: [Entry]) = (-1000, [])
     private static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/cache/model-catalog")
 
@@ -133,7 +137,8 @@ enum ModelCaps {
                     let caps = d["capabilities"] as? [String] ?? []
                     let efforts = (d["runtime"] as? [String: Any])?["effort_levels"] as? [String] ?? []
                     out.append(Entry(id: SessionDetails.baseModel(id), name: d["display_name"] as? String ?? d["name"] as? String ?? "",
-                                     fast: d["fast_mode"] != nil || caps.contains("fast_mode"), efforts: efforts))
+                                     fast: d["fast_mode"] != nil || caps.contains("fast_mode"), efforts: efforts,
+                                     context: firstInt(d, "max_input_tokens")))
                 }
                 d.values.forEach(walk)
             } else if let a = o as? [Any] { a.forEach(walk) }
@@ -146,10 +151,25 @@ enum ModelCaps {
             if m.name.isEmpty { m.name = e.name }
             m.fast = m.fast || e.fast
             if e.efforts.count > m.efforts.count { m.efforts = e.efforts }
+            m.context = max(m.context ?? 0, e.context ?? 0) > 0 ? max(m.context ?? 0, e.context ?? 0) : nil
             merged[e.id] = m
         }
         return Array(merged.values)
     }
+
+    /// The first `key` holding a number anywhere inside `o`.
+    private static func firstInt(_ o: Any, _ key: String) -> Int? {
+        if let d = o as? [String: Any] {
+            if let n = d[key] as? NSNumber { return n.intValue }
+            for v in d.values { if let n = firstInt(v, key) { return n } }
+        } else if let a = o as? [Any] {
+            for v in a { if let n = firstInt(v, key) { return n } }
+        }
+        return nil
+    }
+
+    /// The model's context window (its input limit in the catalog), e.g. 1M.
+    static func contextWindow(_ idOrFamily: String) -> Int? { idOrFamily.isEmpty ? nil : entry(idOrFamily)?.context }
 
     /// The catalog entry for an id ("claude-fable-5-2") or a family alias ("fable" → its newest model).
     static func entry(_ idOrFamily: String) -> Entry? {
@@ -290,8 +310,18 @@ enum PickerRenderer {
     @discardableResult
     static func draw(_ c: CGContext, bounds: CGRect, picker: Picker, current: String?, chosen: String?, pressed: String?,
                      effortIndex: Int? = nil, sliding: Bool = false, fast: Bool? = nil, fastMark: Bool = false,
+                     details: SessionDetails? = nil, limits: Limits? = nil,
                      now: Double = CACurrentMediaTime()) -> [(String, CGRect)] {
         var hits = [("back", backButton(c, bounds, pressed: pressed == "back"))]
+        if picker == .usage {
+            // Context and every plan limit, then Compact at the right end: compacting is a button of its own now,
+            // so a tap on CONTEXT only looks.
+            let compact = button(c, "Compact", right: bounds.maxX - 4, bounds: bounds, pressed: pressed == "compact")
+            DetailsRenderer.draw(c, bounds: bounds, details: details, limits: limits, now: now,
+                                 usageOnly: true, startX: contentX(bounds), endX: compact.minX - 4)
+            hits.append(("compact", compact))
+            return hits
+        }
         if picker == .effort {
             EffortSlider.reserveRight = fast == nil ? 0 : fastReserve
             let cur = current.flatMap { EffortSlider.levels.firstIndex(of: $0) }   // "ultracode" counts as the last stop
@@ -339,6 +369,18 @@ enum PickerRenderer {
             x += w + 2
         }
         return hits
+    }
+
+    /// A plain plate with a word, like Back, ending at `right`. Returns its tap area (full height).
+    private static func button(_ c: CGContext, _ title: String, right: CGFloat, bounds: CGRect, pressed: Bool) -> CGRect {
+        let word = NSAttributedString(string: title, attributes: [.font: backFont, .foregroundColor: NSColor(white: 1, alpha: 0.9)])
+        let ws = word.size()
+        let r = CGRect(x: right - ceil(ws.width) - 22, y: bounds.minY + 3, width: ceil(ws.width) + 22, height: bounds.height - 6)
+        c.setFillColor(CGColor(gray: 1, alpha: pressed ? 0.3 : 0.13))
+        c.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        word.draw(at: NSPoint(x: r.midX - ws.width / 2, y: r.midY - ws.height / 2))
+        return CGRect(x: r.minX - 4, y: bounds.minY, width: r.width + 8, height: bounds.height)
     }
 
     /// A small plate with a pixel chevron: the way out of a picker (and the moment the choice is sent).

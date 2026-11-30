@@ -28,10 +28,11 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
-- ⚡ **Steer the chat.** Tap *Context* for `/compact`, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**, with a **FAST** switch right beside it. Everything goes out together when you close the details.
+- 📊 **See your limits.** 5-hour, weekly and per-model usage as small pixel meters right on the bar, the same numbers `/usage` shows.
+- ⚡ **Steer the chat.** Tap *Context* for context and usage with a **Compact** button, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**, with a **FAST** switch right beside it. Everything goes out together when you close the details.
 - 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
-- 🪶 **Tiny.** Native Swift, under 10 MB of memory, no Electron, nothing sent anywhere.
+- 🪶 **Tiny.** Native Swift, under 20 MB of memory, no Electron. The only thing it ever asks the internet is your plan usage, from Anthropic.
 
 <br>
 
@@ -54,8 +55,8 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 
 #### Claude's side
 
-**Ready**: waiting for your prompt
-<img src="docs/gallery/ready.png" alt="Ready: waiting for your prompt" width="100%">
+**Ready**: waiting for your prompt. The small meter on the right is your plan usage (here 34 % of the 5-hour window)
+<img src="docs/gallery/ready.png" alt="Ready: waiting for your prompt, and a small 5H usage meter" width="100%">
 
 **Working**: a new Claude word every few seconds, what it's doing, for how long
 <img src="docs/gallery/working.png" alt="Hustling... Editing files 2m 14s" width="100%">
@@ -67,7 +68,19 @@ The outfit follows the model of the session on the bar (menu bar icon → *Outfi
 <img src="docs/gallery/done.png" alt="Done! Finished in 3m 12s, with confetti" width="100%">
 
 **Details**: tap the words for model, context and plan usage
-<img src="docs/gallery/details.png" alt="Model Opus 5.5 high, context 84k of 200k, 5-hour and weekly usage, project" width="100%">
+<img src="docs/gallery/details.png" alt="Model Opus 5.5 high, context 184k of 1M, 5-hour and weekly usage, project" width="100%">
+
+#### Plan usage
+
+Always in view: a small meter at the right of the bar. It shows the 5-hour window (or the week, on plans without one),
+plus the chat's own model when it has a tighter weekly limit, like Fable here. Green, then gold, then red
+<img src="docs/gallery/usage-meter.png" alt="Ready, with WEEK 68 % (gold) and FABLE 99 % (red) meters" width="100%">
+
+**Tap the meter, or Context**: context and every limit, big, with when each one resets. Compacting is a button of its own
+there, so a tap on Context only looks
+<img src="docs/gallery/usage-fable.png" alt="Fable chat: context 612k of 1M, Fable 99 % (red), week 68 %, and a Compact button" width="100%">
+
+The fullest limit comes first; if the bar is too narrow for all of them, the ones with the most room left are left out
 
 #### Answering Claude
 
@@ -115,7 +128,7 @@ Tap one and the bar shows that chat.
 **The details stay calm**: no switches there. Ultracode shows in the MODEL label (its letters flowing), fast mode as a small gold bolt after the model's name
 <img src="docs/gallery/details-ultra.png" alt="MODEL · ULTRACODE in flowing colours, Opus 5.5 with a gold bolt, context and project" width="100%">
 
-**Tap Context**: `/compact`, and the bar confirms it
+**Compact** (on the usage screen): `/compact`, and the bar confirms it
 <img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
 
 #### Music, brightness, volume
@@ -145,7 +158,8 @@ Tap one and the bar shows that chat.
 | **Hold Clawd** | Every running chat as a little Clawd in its model's hat (with 2 or more chats); tap one to show it |
 | **Tap +N** | The same overview of the other chats |
 | **Details → tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
-| **Details → tap Context** | Types `/compact` into the chat in front and presses Return |
+| **Tap the usage meter** | Context and plan usage, big, with a Compact button |
+| **Details → tap Context** | The same usage screen. **Compact** there sends `/compact` |
 | **Details → tap Model** | Model picker: Haiku, Sonnet, Opus, Fable (small to big, with the newest version Claude knows); tap one to preview it |
 | **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode, and FAST beside it (holding a model in the picker opens it too) |
 | **Effort screen → tap FAST** | Fast mode on / off (`/fast on`, `/fast off`), only on models that have it |
@@ -179,7 +193,7 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 
 ## Steer the chat from the Touch Bar
 
-Open the details (tap the words), then tap **Context** for `/compact`, tap **Model** to choose a model, or hold
+Open the details (tap the words), then tap **Context** for the usage screen and its **Compact** button, tap **Model** to choose a model, or hold
 **Model** for the effort slider (up to `ultracode`) with the **FAST** switch beside it (shown only for models that have fast mode).
 Everything you change goes out together when you close the details (a tap beside them). Touchbar Claude types the commands into that chat (the desktop
 app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it. It stops instead when another chat is
@@ -196,6 +210,20 @@ open, when something is already written in the message box, or when Claude is as
   in that list, so you only flip its switch. After an update (`./install.sh`) you may have to switch it off and on again there.
 - It never types while Claude is waiting for a permission answer, only into Claude or a terminal, and never after
   text that's already in the message box (it says so instead).
+- **The Mac's own questions** (access to a drive or folder, Accessibility, a password, "Open anyway"): the bar steps aside
+  and brings the question forward, so the Touch Bar shows Apple's own buttons for it. Only once per question, never while
+  you're typing, and the bar never presses those buttons itself: the answer stays yours.
+
+## Plan usage: where the numbers come from
+
+The Claude desktop app runs no status line, so the usage numbers don't reach the bar by themselves. The bar asks
+Anthropic for them (`api.anthropic.com/api/oauth/usage`, the endpoint `/usage` uses) every 3 minutes, with Claude Code's
+own sign-in, read from your Keychain through `/usr/bin/security` (Claude Code keeps it there with that same tool, so macOS
+doesn't ask). It only reads: the sign-in is never stored, logged or renewed by the bar, and goes nowhere else.
+When that sign-in has expired (the desktop app doesn't renew it), the bar runs Claude Code's own `claude -p /usage` once,
+quietly (no model, no saved chat, no hooks; about 20 s), which renews it the normal way. That happens at most every 30 minutes.
+Context sizes come from Claude Code's model list (1M for current models). Don't want any of it? Menu bar icon →
+*Plan usage* off.
 
 <br>
 
@@ -225,8 +253,8 @@ The first time you press ⏯ ⏮ ⏭, macOS may ask whether Touchbar Claude may 
 
 ### Already have a status line?
 
-The installer leaves your status line in place, so the context limit and plan usage won't show in the details.
-To get both, add this near the top of your status line script:
+The installer leaves your status line in place. The bar asks Anthropic for your plan usage anyway (see above); to give
+it the numbers from your terminal sessions too, add this near the top of your status line script:
 
 ```bash
 input=$(cat)

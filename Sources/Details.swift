@@ -108,14 +108,27 @@ func compactTokens(_ n: Int) -> String {
     return "\(n)"
 }
 
-/// Plan usage and context limit for one session, captured by the Touchbar Claude status line.
-/// Only Claude Code in Terminal runs a status line, so other sessions have none of this.
+/// Plan usage and context limit for one session: from the Touchbar Claude status line where one runs (Claude Code
+/// in a terminal), otherwise from `PlanUsage` (asked from Anthropic) and the model catalog.
 struct Limits {
     static let freshFor: Double = 5 * 60   // plan usage is account-wide, so it goes out of date while you work elsewhere
 
     var fiveHour: Double?, fiveReset: Double?
     var week: Double?, weekReset: Double?
+    /// The chat's model's own weekly limit ("Fable"), on plans that have one.
+    var scopedName: String?, scoped: Double?, scopedReset: Double?
     var contextLimit: Int?
+
+    /// Fills what the status line didn't give from the plan usage and the model catalog.
+    mutating func complete(model: String) {
+        if contextLimit == nil { contextLimit = ModelCaps.contextWindow(model) }
+        guard let u = PlanUsage.current else { return }
+        if fiveHour == nil, week == nil {
+            fiveHour = u.session?.pct; fiveReset = u.session?.reset
+            week = u.week?.pct; weekReset = u.week?.reset
+        }
+        if let s = PlanUsage.scoped(for: ModelCatalog.family(of: model)) { scopedName = s.name; scoped = s.pct; scopedReset = s.reset }
+    }
 
     static func read(sessionId: String, details d: SessionDetails, now: Date = Date(),
                      dir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/status")) -> Limits? {
@@ -155,29 +168,34 @@ enum DetailsRenderer {
     /// Calm on purpose: no switches here. Ultracode shows in the MODEL label (its letters flowing), fast mode
     /// as a small gold bolt after the model's name; both are set where the effort is (hold MODEL).
     /// `marks`: keys with a change waiting to be sent ("model", "context"), each gets a small orange dot.
-    static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?,
+    /// `usageOnly`: the usage screen (tap CONTEXT): just context and every plan limit, between `startX` and `endX`.
+    static func draw(_ c: CGContext, bounds: CGRect, details dd: SessionDetails?, limits l: Limits?,
                      ultra: Bool = false, fast: Bool = false,
-                     marks: Set<String> = [], now: Double = CACurrentMediaTime()) {
+                     marks: Set<String> = [], now: Double = CACurrentMediaTime(),
+                     usageOnly: Bool = false, startX: CGFloat? = nil, endX: CGFloat? = nil) {
         lastRects = [:]
-        var x = bounds.minX + 54
-        guard let d, d != SessionDetails() else {
+        var x = startX ?? bounds.minX + 54
+        guard usageOnly || (dd != nil && dd != SessionDetails()) else {
             text("No details for this session yet", NSFont.systemFont(ofSize: 12), .init(white: 1, alpha: 0.6),
                  at: NSPoint(x: x, y: bounds.midY - 8))
             return
         }
-        let chipsMaxX = bounds.maxX
+        let d = dd ?? SessionDetails()
+        let chipsMaxX = endX ?? bounds.maxX
         var first = true
+        // The usage screen packs tighter: it holds up to four gauges between Back and Compact.
+        let divGap: CGFloat = usageOnly ? 13 : 17, joinGap: CGFloat = usageOnly ? 11 : 14
         func chip(_ label: String, _ value: String, gauge pct: Double? = nil, gaugeWidth: CGFloat = 32,
                   joined: Bool = false, maxWidth: CGFloat = .greatestFiniteMagnitude, key: String? = nil,
                   flowFrom: Int? = nil, bolt: Bool = false) {
-            let room = min(maxWidth, chipsMaxX - 4 - x - (first ? 0 : joined ? 14 : 17))
+            let room = min(maxWidth, chipsMaxX - 4 - x - (first ? 0 : joined ? joinGap : divGap))
             guard room > (pct == nil ? 24 : gaugeWidth + 6 + width(value, valueFont)) else { return }
             if joined && !first {   // same group as the previous one: no divider
-                x += 14
+                x += joinGap
             } else if !first {
                 c.setFillColor(CGColor(gray: 1, alpha: 0.15))
-                c.fill(CGRect(x: x + 8, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
-                x += 17
+                c.fill(CGRect(x: x + floor(divGap / 2), y: bounds.minY + 5, width: 1, height: bounds.height - 10))
+                x += divGap
             }
             first = false
             let vx = x + (pct == nil ? 0 : gaugeWidth + 6)
@@ -199,11 +217,14 @@ enum DetailsRenderer {
                 Icons.draw(c, Icons.bolt, center: CGPoint(x: vx + ceil(valueW) + 7, y: bounds.minY + 21), px: 1.6, color: Self.gold.cgColor)
             }
             let w = min(room, ceil(max(width(label, labelFont), vx - x + valueW + boltW)))
-            if let key { lastRects[key] = CGRect(x: x - 6, y: bounds.minY, width: w + 12, height: bounds.height) }
+            if let key {   // several chips can share a key (the plan limits): one area over all of them
+                let r = CGRect(x: x - 6, y: bounds.minY, width: w + 12, height: bounds.height)
+                lastRects[key] = lastRects[key].map { $0.union(r) } ?? r
+            }
             x += w
         }
 
-        if !d.model.isEmpty {
+        if !usageOnly, !d.model.isEmpty {
             let effort = ultra ? "ultracode" : d.effort
             let label = effort.isEmpty ? "MODEL" : "MODEL · \(effort.uppercased())"
             chip(label, d.modelName, maxWidth: 130, key: "model", flowFrom: ultra ? 8 : nil, bolt: fast)
@@ -211,19 +232,35 @@ enum DetailsRenderer {
         if d.contextTokens > 0 {
             if let limit = l?.contextLimit {
                 chip("CONTEXT", "\(compactTokens(d.contextTokens))/\(compactTokens(limit))",
-                     gauge: Double(d.contextTokens) / Double(limit), key: "context")
+                     gauge: Double(d.contextTokens) / Double(limit), gaugeWidth: usageOnly ? 28 : 32, key: "context")
             } else {
                 chip("CONTEXT", compactTokens(d.contextTokens), key: "context")
             }
         }
         // Plan limits: one group, each a progress bar with its label and reset time on top.
-        func limit(_ name: String, _ used: Double, _ reset: Double, joined: Bool) {
-            let label = "\(name) ↻\(resetIn(reset))", value = "\(Int(used.rounded()))%"
-            let bar = max(44, ceil(width(label, labelFont) - width(value, valueFont)) - 6)
-            chip(label, value, gauge: used / 100, gaugeWidth: bar, joined: joined)
+        func limit(_ name: String, _ used: Double, _ reset: Double?, joined: Bool) {
+            let short = usageOnly && name == "5 HOURS" ? "5H" : name
+            let label = reset.map { "\(short) ↻\(resetIn($0))" } ?? short, value = "\(Int(used.rounded()))%"
+            let bar = usageOnly ? 26 : max(44, ceil(width(label, labelFont) - width(value, valueFont)) - 6)
+            chip(label, value, gauge: used / 100, gaugeWidth: bar, joined: joined, key: usageOnly ? nil : "usage")
         }
-        if let used = l?.fiveHour, let reset = l?.fiveReset { limit("5 HOURS", used, reset, joined: false) }
-        if let used = l?.week, let reset = l?.weekReset { limit("WEEK", used, reset, joined: l?.fiveHour != nil) }
+        var plan = false
+        if usageOnly {
+            // Every limit, the fullest first: if the bar is too narrow for all, the ones with room left go.
+            var all: [(String, Double, Double?)] = []
+            if let used = l?.fiveHour { all.append(("5 HOURS", used, l?.fiveReset)) }
+            if let used = l?.week { all.append(("WEEK", used, l?.weekReset)) }
+            for m in PlanUsage.current?.scoped ?? [] { all.append((m.name.uppercased(), m.pct, m.reset)) }
+            for (name, used, reset) in all.sorted(by: { $0.1 > $1.1 }) { limit(name, used, reset, joined: plan); plan = true }
+            if !plan {
+                text(PlanUsage.enabled ? "Plan usage: asking Anthropic…" : "Plan usage is off (menu)", NSFont.systemFont(ofSize: 11),
+                     .init(white: 1, alpha: 0.5), at: NSPoint(x: x + (first ? 0 : 17), y: bounds.midY - 7))
+            }
+            return
+        }
+        if let used = l?.fiveHour { limit("5 HOURS", used, l?.fiveReset, joined: false); plan = true }
+        if let used = l?.week { limit("WEEK", used, l?.weekReset, joined: plan); plan = true }
+        if let used = l?.scoped, let name = l?.scopedName { limit(name.uppercased(), used, l?.scopedReset, joined: plan) }
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
 
         // A small orange dot on each change that is waiting to be sent (when the details close).
@@ -286,10 +323,7 @@ enum DetailsRenderer {
         c.setFillColor(CGColor(gray: 1, alpha: 0.18))
         c.fill(CGRect(x: x, y: y, width: w, height: h))
         let p = min(1, max(0, pct))
-        let color: CGColor = p < 0.6 ? CGColor(srgbRed: 0.55, green: 0.82, blue: 0.49, alpha: 1)
-            : p < 0.85 ? CGColor(srgbRed: 0.95, green: 0.76, blue: 0.31, alpha: 1)
-            : CGColor(srgbRed: 0.91, green: 0.40, blue: 0.36, alpha: 1)
-        c.setFillColor(color)
+        c.setFillColor(UsageMeter.color(p * 100))
         c.fill(CGRect(x: x, y: y, width: max(1, w * CGFloat(p)), height: h))
     }
 

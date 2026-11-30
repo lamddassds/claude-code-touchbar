@@ -392,6 +392,9 @@ private func viewTop(_ sc: Scene) -> CGFloat {
 enum Renderer {
     /// Where the "+N" of other running chats was drawn last (full bar), for taps.
     static var othersRect: CGRect?
+    /// The plan usage meter on the status line (label, percent), and where it was drawn.
+    static var usageItems: [(String, Double)] = []
+    static var usageRect: CGRect?
     /// Set before drawing: what Clawd wears (follows the session's model).
     static var outfit: Outfit = .none
     /// Draws the scene into `bounds` of a flipped view.
@@ -835,7 +838,14 @@ enum Renderer {
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor(cgColor: col) ?? .white])
             plusW = ceil(plus!.size().width) + 16
         }
-        let subW = max(0, min(ceil(sub.size().width), maxX - subX - plusW))
+        // Plan usage, small, just before "+N" (not while Claude asks: the bar is narrow then).
+        usageRect = nil
+        let meterItems = sc.mood == .waiting ? [] : usageItems
+        let meterW: CGFloat = meterItems.isEmpty ? 0 : UsageMeter.width(meterItems.count) + 14
+        if meterW > 0, let c = NSGraphicsContext.current?.cgContext {
+            usageRect = UsageMeter.draw(c, maxX: maxX - plusW - 4, bounds: bounds, items: meterItems)
+        }
+        let subW = max(0, min(ceil(sub.size().width), maxX - subX - plusW - meterW))
         sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: subW, height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         guard let plus else { return }

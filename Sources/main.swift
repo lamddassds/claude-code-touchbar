@@ -84,6 +84,7 @@ final class StatusModel {
         let now = CACurrentMediaTime()
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
+        PlanUsage.refresh()   // cheap check; asks Anthropic at most every 3 minutes, off the main thread
         sessions = Self.readSessions()
         asks = Self.readAsks().filter { !answered.contains($0.id) }
         var m = computeMood()
@@ -282,7 +283,11 @@ final class StatusModel {
             }
         }
         var l: Limits?
-        if let sid, let d { l = Limits.read(sessionId: sid, details: d) }
+        if let sid, let d {
+            var lim = Limits.read(sessionId: sid, details: d) ?? Limits()
+            lim.complete(model: d.model)
+            l = lim
+        }
         detailCache = (now, sid, d, l)
         return (d, l)
     }
@@ -588,6 +593,12 @@ final class MascotView: NSView {
         EffortSlider.reserveRight = effortShowsFast ? PickerRenderer.fastReserve : 0
     }
     private func setEffort(_ e: String) { pending.effort = e == nowEffort ? nil : e }
+    /// Context and plan usage, big, with a Compact button.
+    private func openUsage() {
+        PlanUsage.refresh(maxAge: 60)
+        openPicker(.usage)
+    }
+
     /// Hold MODEL: the effort slider, unless the model has no effort levels at all.
     private func openEffort() {
         if ModelCaps.efforts(targetModelID).isEmpty {
@@ -666,6 +677,7 @@ final class MascotView: NSView {
             if let hit { pickerPressed = (hit, CACurrentMediaTime()) }
             switch hit {
             case "back"?: closePicker(); keepOpen(); return   // back to the details; nothing is sent yet
+            case "compact"?: pending.compact = true; closeAndSend(); return   // the usage screen's Compact button
             case "fast"?: toggleFast()
             case "track"?:
                 layoutEffort()
@@ -678,7 +690,7 @@ final class MascotView: NSView {
         }
         if showingDetails {
             switch detailsHit(p) {
-            case "context": pending.compact = true; closeAndSend(); return
+            case "context", "usage": openUsage(); return   // look first; Compact is a button in there
             case "model": openPicker(.model); return
             default: break
             }
@@ -687,6 +699,7 @@ final class MascotView: NSView {
             closeAndSend()
             return
         }
+        if let r = Renderer.usageRect, r.contains(p) { openUsage(); return }      // the usage meter
         if let r = Renderer.othersRect, r.contains(p) { openOverview(); return }   // "+N": the other chats
         onTextTap?()   // a tap anywhere else on the bar opens the details
     }
@@ -709,7 +722,7 @@ final class MascotView: NSView {
         if showingDetails {
             switch detailsHit(p) {
             case "model": openEffort()
-            case "context": pending.compact = true; closeAndSend()
+            case "context", "usage": openUsage()
             default: break
             }
             return
@@ -744,7 +757,8 @@ final class MascotView: NSView {
             let chosenEffort = pending.effort.flatMap { EffortSlider.levels.firstIndex(of: $0) }
             pickerHits = PickerRenderer.draw(c, bounds: bounds, picker: picker, current: current, chosen: pending.model,
                                              pressed: pressed, effortIndex: slidingEffort ?? chosenEffort, sliding: slidingEffort != nil,
-                                             fast: effortShowsFast ? targetFast : nil, fastMark: targetFast != nowFast, now: now)
+                                             fast: effortShowsFast ? targetFast : nil, fastMark: targetFast != nowFast,
+                                             details: d, limits: l, now: now)
         } else if showingDetails {
             if picker != nil { closePicker() }
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
@@ -759,6 +773,8 @@ final class MascotView: NSView {
             DetailsRenderer.draw(c, bounds: bounds, details: shown, limits: l, ultra: targetEffort == "ultracode", fast: targetFast,
                                  marks: marks, now: now)
         } else {
+            // The small usage meter at the right of the status line (the chat's model decides which limits).
+            Renderer.usageItems = compact ? [] : UsageMeter.items(PlanUsage.current, family: ModelCatalog.family(of: d?.model ?? ""))
             Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: compact)
         }
     }
@@ -835,6 +851,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
     }
 
+    /// A system prompt on screen (a window of UserNotificationCenter, SecurityAgent…): its app and window.
+    private static func systemPrompt() -> (pid: pid_t, window: Int)? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for w in list {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+            guard promptOwners.contains(owner) || promptApps.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "") else { continue }
+            return (pid, w[kCGWindowNumber as String] as? Int ?? 0)
+        }
+        return nil
+    }
+    private var raisedPrompt: Int?
+
     /// Steps aside while a screenshot tool or a dialog is up, so the Touch Bar shows *their* buttons
     /// (Allow, Cancel, Options…), then comes back by itself.
     private func checkScreenshot() {
@@ -848,6 +877,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         } else if !on, steppedAside {
             steppedAside = false
             if keepShowing { showBar() }
+        }
+        // The Mac's own questions (a drive, a folder, a privacy switch…) often open without becoming the active
+        // window, and then the Touch Bar shows the app behind them instead of their buttons. Bring such a prompt
+        // forward once, so its own Allow / Don't Allow appear on the Touch Bar. Never while you're typing, so a
+        // keystroke can't answer it by accident. The answer is always yours: the bar never presses those buttons.
+        if let prompt = Self.systemPrompt() {
+            let typing = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) < 1.5
+            if prompt.window != raisedPrompt, !typing,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != prompt.pid {
+                raisedPrompt = prompt.window
+                NSRunningApplication(processIdentifier: prompt.pid)?.activate(options: [.activateAllWindows])
+            }
+        } else {
+            raisedPrompt = nil
         }
     }
 
@@ -1141,6 +1184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let outfits = menu.addItem(withTitle: "Outfit for the model", action: #selector(toggleOutfits(_:)), keyEquivalent: "")
         outfits.target = self
         outfits.state = MascotView.outfitsOn ? .on : .off
+        let usage = menu.addItem(withTitle: "Plan usage (asks Anthropic)", action: #selector(toggleUsage(_:)), keyEquivalent: "")
+        usage.target = self
+        usage.state = PlanUsage.enabled ? .on : .off
         menu.addItem(.separator())
         let previewMenu = NSMenu()
         for (title, m) in [("Idle", Mood.idle), ("Building", .working), ("Needs you", .waiting), ("Done + flag", .done)] {
@@ -1158,6 +1204,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     func menuWillOpen(_ menu: NSMenu) {
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+    }
+
+    @objc private func toggleUsage(_ sender: NSMenuItem) {
+        PlanUsage.enabled.toggle()
+        sender.state = PlanUsage.enabled ? .on : .off
     }
 
     @objc private func toggleOutfits(_ sender: NSMenuItem) {
@@ -1204,6 +1255,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
 // `TouchbarClaude --version` style CLI flags are not needed; just run the app.
 // `TouchbarClaude --render <folder>`: draw every state into PNGs (README pictures), then quit.
+if CommandLine.arguments.contains("--usage") {   // the plan usage the bar would show (for checking)
+    let (s, _) = PlanUsage.fetch()
+    if let s {
+        print("5 hours:", s.session.map { "\(Int($0.pct))%" } ?? "-", " week:", s.week.map { "\(Int($0.pct))%" } ?? "-",
+              " per model:", s.scoped.map { "\($0.name) \(Int($0.pct))%" }.joined(separator: ", "))
+    } else { print("No plan usage (not signed in to Claude Code?)") }
+    exit(0)
+}
 if CommandLine.arguments.contains("--caps") {   // what the bar thinks each model can do (for checking)
     for id in ["haiku", "sonnet", "opus", "fable", "claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8",
                "claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"] {
