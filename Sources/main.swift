@@ -754,13 +754,18 @@ final class MascotView: NSView {
     }
 
     @objc private func held(_ g: NSPressGestureRecognizer) {
+        if g.state == .ended || g.state == .cancelled || g.state == .failed {
+            // The finger-up of a long hold isn't a tap, however long the hold was.
+            arming = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.swallowTap = false }
+            return
+        }
         guard g.state == .began else { return }
         if game.active {   // after a crash, hold to quit; while running, a resting finger is just a jump
             if game.phase == .over { quitGame() }
             return
         }
         swallowTap = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
         if compact { onLongPress?(); return }
         let p = g.location(in: self)
         if showingOverview { overviewUntil = 0; return }
@@ -776,19 +781,39 @@ final class MascotView: NSView {
             switch detailsHit(p) {
             case "model": openEffort()
             case "context", "usage": openUsage()
-            default: break
+            default: if p.x > Self.mascotZone { armGame(after: 1.55) }   // the black space beside them: the game
             }
             return
         }
+        // Hold the black bar (not Clawd, the meter or +N) for 2 seconds: the game.
+        let onControl = (Renderer.usageRect?.contains(p) ?? false) || (Renderer.othersRect?.contains(p) ?? false)
+        if p.x > Self.mascotZone, !onControl {
+            armGame(after: 1.55)
+            return
+        }
         onLongPress?()   // hold Clawd: the overview of running chats
-        // Keep holding, 5 seconds in all: the game.
+        armGame(after: 4.55)   // keep holding, 5 seconds in all: the game
+    }
+
+    /// While the finger stays down, a thin orange line fills along the bottom; when it's full, the game starts.
+    private var arming: (start: Double, until: Double)?
+    private func armGame(after delay: Double) {
         holdToken += 1
         let token = holdToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.55) { [weak self] in
+        let now = CACurrentMediaTime()
+        arming = (now, now + delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.holdToken == token, !self.game.active,
                   let h = self.holdRecognizer, h.state == .began || h.state == .changed else { return }
+            self.arming = nil
             self.startGame()
         }
+    }
+    private func drawArming(_ c: CGContext, now: Double) {
+        guard let a = arming, now < a.until, let h = holdRecognizer, h.state == .began || h.state == .changed else { return }
+        let f = CGFloat((now - a.start) / (a.until - a.start))
+        c.setFillColor(CGColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 0.9))
+        c.fill(CGRect(x: bounds.minX, y: bounds.maxY - 2, width: bounds.width * f, height: 2))
     }
 
     /// Clawd dresses for the model (crown for Opus, beret for Sonnet, sprout for Haiku, wizard hat for Fable).
@@ -804,6 +829,7 @@ final class MascotView: NSView {
             game.draw(c, bounds: bounds, now: now)
             return
         }
+        defer { drawArming(c, now: now) }
         if showingOverview {
             overviewHits = SessionsRenderer.draw(c, bounds: bounds, items: model.chats(), now: now)
             return

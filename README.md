@@ -84,7 +84,8 @@ The fullest limit comes first; if the bar is too narrow for all of them, the one
 
 #### A little game
 
-**Hold Clawd for 5 seconds**: he starts running. Tap to jump over the cacti (keep the finger down a moment for a higher
+**Hold the black part of the bar for 2 seconds** (beside the words or beside Project; an orange line fills along the
+bottom), or hold Clawd for 5 seconds: he starts running. Tap to jump over the cacti (keep the finger down a moment for a higher
 jump); it gets faster the longer you last, and the bar keeps your best score. Tap to play again, hold to quit. If Claude
 needs you, the game makes room at once
 <img src="docs/game.gif" alt="Clawd running along the Touch Bar and jumping over little pixel cacti, score counting up" width="100%">
@@ -165,7 +166,7 @@ Tap one and the bar shows that chat.
 | **Tap the bar** | Details: model and effort (⚡ when fast mode is on), context, plan usage, project and branch (15 s) |
 | **Hold Clawd** | Every running chat as a little Clawd in its model's hat (with 2 or more chats); tap one to show it |
 | **Tap +N** | The same overview of the other chats |
-| **Hold Clawd 5 s** | A little game: tap to jump over the cacti, hold to quit after a crash |
+| **Hold the black bar 2 s** (or Clawd 5 s) | A little game: tap to jump over the cacti, hold to quit after a crash |
 | **Details → tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
 | **Tap the usage meter** | Context and plan usage, big, with a Compact button |
 | **Details → tap Context** | The same usage screen. **Compact** there sends `/compact` |
