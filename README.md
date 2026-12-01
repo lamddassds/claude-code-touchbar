@@ -264,6 +264,9 @@ The first time you press ⏯ ⏮ ⏭, macOS may ask whether Touchbar Claude may 
 - **Your own name, folder and icon** (for example to find the app easily in System Settings): set
   `TOUCHBAR_CLAUDE_APP_NAME`, `TOUCHBAR_CLAUDE_APP_DIR` and `TOUCHBAR_CLAUDE_ICON` (a `.icns` file) before `./install.sh`.
 - **Uninstall:** `./install.sh --uninstall` removes the app, the hooks and the login item.
+- **Keep Accessibility across updates:** the app is signed ad hoc, so macOS asks for the Accessibility switch again after
+  every build. Sign it with your own code signing identity instead and it stays allowed:
+  `TOUCHBAR_CLAUDE_SIGN_IDENTITY="<name or SHA-1>" ./install.sh --login` (a self-signed certificate made for code signing is enough).
 - **Original look:** menu bar icon → *Music, brightness & volume* off gives you the status-only bar next to
   Apple's Control Strip.
 
