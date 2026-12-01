@@ -622,7 +622,8 @@ final class MascotView: NSView {
         guard !p.isEmpty, let sid else { return }
         var cmds: [String] = []
         if wasFast && !fast { cmds.append("/fast off") }
-        if let m = p.model { cmds.append("/model " + m) }
+        // The full id ("claude-fable-5-2", the newest the picker showed), not the alias: it's exactly what Claude lists.
+        if let m = p.model { cmds.append("/model " + (ModelCatalog.latestID(m) ?? m)) }
         if let e = effort, e != wasEffort { cmds.append("/effort " + e) }
         if fast && !wasFast { cmds.append("/fast on") }
         if p.compact { cmds.append("/compact") }
@@ -676,7 +677,9 @@ final class MascotView: NSView {
             let hit = pickerHit(p)
             if let hit { pickerPressed = (hit, CACurrentMediaTime()) }
             switch hit {
-            case "back"?: closePicker(); keepOpen(); return   // back to the details; nothing is sent yet
+            case "back"?:   // with a change chosen: send it now; without: back to the details
+                if pending.isEmpty { closePicker(); keepOpen() } else { closeAndSend() }
+                return
             case "compact"?: pending.compact = true; closeAndSend(); return   // the usage screen's Compact button
             case "fast"?: toggleFast()
             case "track"?:
@@ -1025,11 +1028,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         guard !sending, !batches.isEmpty else { return }
         sending = true
         let b = batches.removeFirst()
-        prepareToType(for: b.sid) { [weak self] front in
+        whenIdle(b.sid) { [weak self] ok in
             guard let self else { return }
-            guard let front else { self.batches.removeAll(); self.sending = false; return }
-            self.typeBatch(b.cmds, sid: b.sid, into: front) { self.sending = false; self.pumpBatches() }
+            guard ok else { self.batches.removeAll(); self.sending = false; return }
+            self.prepareToType(for: b.sid) { front in
+                guard let front else { self.batches.removeAll(); self.sending = false; return }
+                self.typeBatch(b.cmds, sid: b.sid, into: front) { self.sending = false; self.pumpBatches() }
+            }
         }
+    }
+
+    /// While the chat is still working, wait (up to 20 min): a command typed mid-answer would only queue up
+    /// behind it, or interrupt it.
+    private func whenIdle(_ sid: String, waited: Double = 0, _ go: @escaping (Bool) -> Void) {
+        let busy = model.sessions.first { $0.id == sid }.map { StatusModel.mood(of: $0) == .working } ?? false
+        if !busy { return go(true) }
+        if waited == 0 { model.show("Sends when Claude is done", for: 4) }
+        if waited > 20 * 60 { model.show("Claude is still working, nothing sent", for: 5); return go(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.whenIdle(sid, waited: waited + 1.5, go) }
     }
 
     private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Touchbar Claude"
@@ -1095,12 +1111,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if let draft = KeyTyper.focusedText(of: front), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return stop("Message box isn't empty, nothing sent")
         }
-        KeyTyper.afterModifiersUp { KeyTyper.type(cmd, pressReturn: true) }
-        model.show("Sent \(cmd)")
-        remember(cmd, for: sid)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            self?.typeBatch(Array(cmds.dropFirst()), sid: sid, into: front, done)
+        // Each command must go out on its own. In the Claude app a Return can be taken by the slash-command menu
+        // instead of sending, and the next command was then glued on ("/model fable /fast on" → "Unknown model").
+        // So after Return the bar looks at the message box: anything left → Return once more; still there → stop.
+        // Where the box can't be read, the second Return goes anyway (an empty box ignores it).
+        KeyTyper.afterModifiersUp {
+            KeyTyper.type(cmd, pressReturn: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+                guard let self else { return }
+                let left = KeyTyper.focusedText(of: front)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let again = left.map { !$0.isEmpty } ?? true
+                if again { KeyTyper.pressReturn() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                    let still = KeyTyper.focusedText(of: front)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let state = { (t: String?) in t == nil ? "unknown" : t!.isEmpty ? "empty" : "not empty" }
+                    CommandLog.add("\(cmd)  box after Return: \(state(left))\(again ? ", after 2nd Return: \(state(still))" : "")")
+                    if let still, !still.isEmpty { return stop("Couldn't send \(Self.shortName(cmd)), stopped") }
+                    self.model.show("Sent \(Self.shortName(cmd))")
+                    self.remember(cmd, for: sid)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                        self.typeBatch(Array(cmds.dropFirst()), sid: sid, into: front, done)
+                    }
+                }
+            }
         }
+    }
+
+    /// "/model claude-fable-5-2" → "/model Fable 5.2" for the toast.
+    private static func shortName(_ cmd: String) -> String {
+        guard cmd.hasPrefix("/model claude-") else { return cmd }
+        return "/model " + SessionDetails.prettyModel(String(cmd.dropFirst(7)))
     }
 
     /// Gives the controls the middle of the bar while Claude asks, and back afterwards.

@@ -34,12 +34,15 @@ enum KeyTyper {
             from = to
         }
         guard pressReturn else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            for down in [true, false] {
-                guard let e = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down) else { continue }
-                e.flags = []
-                e.post(tap: .cghidEventTap)
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { Self.pressReturn() }
+    }
+
+    static func pressReturn() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down) else { continue }
+            e.flags = []
+            e.post(tap: .cghidEventTap)
         }
     }
 
@@ -62,6 +65,20 @@ enum KeyTyper {
         let held = NSEvent.modifierFlags.intersection([.command, .control, .option, .shift])
         if held.isEmpty || waited >= 20 { action(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { afterModifiersUp(action, waited: waited + 1) }
+    }
+}
+
+/// A short record of what the bar typed and whether it went out (~/.claude/claudebar/commands.log), so a command
+/// that didn't arrive can be traced. Only the bar's own commands, never what's in your message box.
+enum CommandLog {
+    static func add(_ line: String) {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/commands.log")
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        if text.count > 60_000 { text = String(text.suffix(30_000)) }
+        text += "\(f.string(from: Date()))  \(line)\n"
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
