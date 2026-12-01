@@ -1054,6 +1054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         // So you only have to flip its switch: ask for Accessibility once per build, a few seconds after launch
         // (that adds the app to System Settings → Privacy & Security → Accessibility).
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            CommandLog.add("started · Accessibility \(KeyTyper.trusted ? "allowed" : "NOT allowed (model, effort and Compact can't be typed)")")
             guard !KeyTyper.trusted else { return }
             let exe = Bundle.main.executableURL?.path ?? ""
             let stamp = ((try? FileManager.default.attributesOfItem(atPath: exe))?[.modificationDate] as? Date)?.description ?? "?"
@@ -1143,7 +1144,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// Checks it's safe, brings the chat's app to the front, and hands it over; nil (after saying why) if not.
     private func prepareToType(for sid: String, _ done: @escaping (NSRunningApplication?) -> Void) {
         guard KeyTyper.trusted else {
+            CommandLog.add("not sent: Accessibility not allowed")
             KeyTyper.askForPermission()
+            Self.openAccessibilitySettings()
             model.show("Allow \(Self.appName) in Accessibility first", for: 6)
             return done(nil)
         }
@@ -1315,6 +1318,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let outfits = menu.addItem(withTitle: "Outfit for the model", action: #selector(toggleOutfits(_:)), keyEquivalent: "")
         outfits.target = self
         outfits.state = MascotView.outfitsOn ? .on : .off
+        accessItem.action = #selector(openAccessibility)
+        accessItem.target = self
+        menu.addItem(accessItem)
         let usage = menu.addItem(withTitle: "Plan usage (asks Anthropic)", action: #selector(toggleUsage(_:)), keyEquivalent: "")
         usage.target = self
         usage.state = PlanUsage.enabled ? .on : .off
@@ -1332,7 +1338,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusItem.menu = menu
     }
 
+    /// System Settings → Privacy & Security → Accessibility, where the app's switch is.
+    static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    @objc private func openAccessibility() { Self.openAccessibilitySettings() }
+    let accessItem = NSMenuItem(title: "⚠︎ Allow typing (Accessibility)…", action: nil, keyEquivalent: "")
+
     func menuWillOpen(_ menu: NSMenu) {
+        accessItem.isHidden = KeyTyper.trusted   // only while switching models can't work yet
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
     }

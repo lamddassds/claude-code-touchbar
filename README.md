@@ -222,6 +222,8 @@ so two commands never end up glued together (that gave *Unknown model*). What it
 - macOS asks once to allow **Touchbar Claude** in *System Settings → Privacy & Security → Accessibility*
   (needed to type). It asks by itself a few seconds after the first launch of each build, which also puts the app
   in that list, so you only flip its switch. After an update (`./install.sh`) you may have to switch it off and on again there.
+  While it's missing, the menu bar icon's menu shows **⚠︎ Allow typing (Accessibility)…**, which opens that page, and
+  `~/.claude/claudebar/commands.log` says so at every start.
 - It never types while Claude is waiting for a permission answer, only into Claude or a terminal, and never after
   text that's already in the message box (it says so instead).
 - **The Mac's own questions** (access to a drive or folder, Accessibility, a password, "Open anyway"): the bar steps aside

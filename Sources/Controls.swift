@@ -19,6 +19,11 @@ enum Brightness {
     private static let getF: Get? = dlsym(ds, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: Get.self) }
     private static let setF: Set? = dlsym(ds, "DisplayServicesSetBrightness").map { unsafeBitCast($0, to: Set.self) }
     private static let restoreKey = "screenOffRestoreBrightness"
+    /// What the brightness keys use: it sets *your* brightness, so macOS keeps it. Set through DisplayServices only,
+    /// automatic brightness puts the old level back after ~3 seconds (measured: 0.70 → 1.00 after 4 s).
+    private typealias SetUser = @convention(c) (UInt32, Double) -> Void
+    private static let setUserF: SetUser? = dlopen("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay", RTLD_NOW)
+        .flatMap { dlsym($0, "CoreDisplay_Display_SetUserBrightness") }.map { unsafeBitCast($0, to: SetUser.self) }
 
     /// The built-in panel if there is one (the Touch Bar Mac's own screen), else the main display.
     private static var display: UInt32 {
@@ -36,7 +41,10 @@ enum Brightness {
         return v
     }
 
-    static func set(_ v: Float) { _ = setF?(display, min(1, max(0, v))) }
+    static func set(_ v: Float) {
+        let v = min(1, max(0, v))
+        if let setUserF { setUserF(display, Double(v)) } else { _ = setF?(display, v) }
+    }
 
     /// The screen's backlight is off (brightness all the way down). Only then does the sun turn into the moon.
     static func isOff(_ v: Float?) -> Bool { (v ?? 1) <= 0.004 }

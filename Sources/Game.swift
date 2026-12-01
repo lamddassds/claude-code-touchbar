@@ -52,7 +52,7 @@ final class ClawdRun {
     func start(width: CGFloat, now: Double = CACurrentMediaTime()) {
         phase = .running
         y = 0; vy = 0; holding = false
-        speed = 165
+        speed = 140
         distance = 0
         obstacles = []
         nextGap = width * 0.55
@@ -88,7 +88,8 @@ final class ClawdRun {
         let dt = CGFloat(min(0.05, max(0, now - last)))
         last = now
         // Faster and faster, up to a limit that's still playable on a 30-pt-high bar.
-        speed = min(430, 165 + CGFloat(now - started) * 6.5)
+        // Gentler than before (his verdict: "a bit hard"): slower start, slower climb, lower top speed.
+        speed = min(360, 140 + CGFloat(now - started) * 4)
         let step = speed * dt
         distance += step
         runPhase += Double(step) / 9
@@ -109,7 +110,7 @@ final class ClawdRun {
             let kinds = score < 150 ? [0, 0, 1] : score < 400 ? [0, 1, 1, 2] : [0, 1, 2, 2, 3]
             obstacles.append(Obstacle(x: width + 10, kind: kinds[rand(kinds.count)]))
             let airTime = 2 * jumpSpeed / gravity
-            nextGap = speed * (airTime + 0.42) + CGFloat(rand(Int(max(40, speed * 0.9))))
+            nextGap = speed * (airTime + 0.55) + CGFloat(rand(Int(max(40, speed * 0.9))))
         }
         for i in specks.indices {
             specks[i] -= step
@@ -139,8 +140,8 @@ final class ClawdRun {
 
     /// A forgiving hitbox: the body without its edges, against the cactus trunks.
     private func hit(_ o: Obstacle) -> Bool {
-        let body = CGRect(x: clawdX + 2, y: groundY - y - clawdH + 2.5, width: clawdW - 4, height: clawdH - 3)
-        return cactusRects(o).contains { $0.insetBy(dx: 0.6, dy: 0.6).intersects(body) }
+        let body = CGRect(x: clawdX + 2.5, y: groundY - y - clawdH + 2.5, width: clawdW - 5, height: clawdH - 3.5)
+        return cactusRects(o).contains { $0.insetBy(dx: 0.9, dy: 0.9).intersects(body) }
     }
 
     private func rand(_ n: Int) -> Int {
