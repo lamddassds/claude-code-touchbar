@@ -26,6 +26,43 @@ enum DocRenderer {
         var pips: [Mood] = []
         var focusPip = -1
         var meter: [(String, Double)] = []
+        var game: ClawdRun? = nil
+    }
+
+    /// `--render-game <folder>`: 5 seconds of the game at 30 frames a second, played by a simple bot (README GIF).
+    static func runGameFrames(outDir: String) {
+        _ = NSApplication.shared
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let w: CGFloat = 520, h: CGFloat = 30
+        let g = ClawdRun()
+        var t = 5000.0
+        g.start(width: w, now: t)
+        var releaseAt: Double?
+        func step() {
+            t += 1.0 / 60
+            g.tick(width: w, now: t)
+            if let r = releaseAt, t >= r { g.release(); releaseAt = nil }
+            if let d = g.nextCactus, g.height <= 0.01, d < g.speed * 0.12 + 4, d > -2 { g.press(width: w, now: t); releaseAt = t + 0.2 }
+        }
+        for _ in 0..<(60 * 9) { step() }   // get going first
+        for frame in 0..<150 {
+            step(); step()
+            let scale: CGFloat = 2
+            guard let ctx = CGContext(data: nil, width: Int(w * scale), height: Int(h * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w * scale, height: h * scale))
+            ctx.translateBy(x: 0, y: h * scale)
+            ctx.scaleBy(x: scale, y: -scale)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            g.draw(ctx, bounds: CGRect(x: 0, y: 0, width: w, height: h), now: t)
+            NSGraphicsContext.restoreGraphicsState()
+            if let img = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(String(format: "g%03d.png", frame)))
+            }
+        }
+        print("Rendered 150 game frames to \(outDir)")
     }
 
     static func run(outDir: String) {
@@ -95,6 +132,12 @@ enum DocRenderer {
                  details: SessionDetails(model: "claude-opus-5-5", effort: "high"), picker: .model, outfit: .sonnet, chosen: "sonnet"),
             Shot(name: "sessions", scene: Scene(mood: .working, t: 2.4, title: "Hustling...", subtitle: "Editing files · 2m 14s · my-app",
                  pips: [.working, .waiting, .idle], focusPip: 0)),
+            Shot(name: "game", scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""),
+                 game: ClawdRun.demo(width: statusW, score: 214, jump: 0, cacti: [(150, 0), (330, 2)])),
+            Shot(name: "game-jump", scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""),
+                 game: ClawdRun.demo(width: statusW, score: 487, jump: 12, cacti: [(60, 1), (290, 3)])),
+            Shot(name: "game-over", scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""),
+                 game: ClawdRun.demo(width: statusW, score: 731, jump: 0, cacti: [(68, 2), (380, 1)], over: true)),
             Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Sent /compact")),
             Shot(name: "outfit-opus", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Opus 5.5"), outfit: .opus),
             Shot(name: "outfit-sonnet", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Sonnet 5.5"), outfit: .sonnet),
@@ -170,7 +213,9 @@ enum DocRenderer {
         ctx.saveGState()
         ctx.translateBy(x: 4 + 32 + 10, y: 0)
         let b = CGRect(x: 0, y: 0, width: sw, height: size.height)
-        if let chats = s.chats {
+        if let g = s.game {
+            g.draw(ctx, bounds: b, now: 1.6)
+        } else if let chats = s.chats {
             _ = SessionsRenderer.draw(ctx, bounds: b, items: chats, now: 2.0)
         } else if let p = s.picker {
             Renderer.draw(ctx, bounds: CGRect(x: 0, y: 0, width: 46, height: size.height), scene: s.scene, compact: true)

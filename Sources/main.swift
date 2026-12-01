@@ -500,6 +500,51 @@ final class MascotView: NSView {
         let slide = NSPanGestureRecognizer(target: self, action: #selector(slid(_:)))
         slide.allowedTouchTypes = .direct
         addGestureRecognizer(slide)
+        holdRecognizer = hold
+        if !compact { allowedTouchTypes = [.direct] }   // the game reads touches directly: a jump on finger-down
+    }
+
+    // MARK: The game (hold Clawd for 5 seconds)
+
+    let game = ClawdRun()
+    private var gameTimer: Timer?
+    private weak var holdRecognizer: NSPressGestureRecognizer?
+    private var holdToken = 0
+
+    func startGame() {
+        overviewUntil = 0
+        detailsUntil = 0
+        closePicker()
+        swallowTap = true   // the finger that held Clawd is still down
+        game.start(width: bounds.width)
+        gameTimer?.invalidate()
+        // 60 frames a second while playing (the bar's own animation runs at 30).
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.game.tick(width: self.bounds.width)
+            if self.game.phase == .over, CACurrentMediaTime() - self.game.overAt > 15 { self.quitGame() }   // left alone
+            self.needsDisplay = true
+        }
+        RunLoop.main.add(t, forMode: .common)
+        gameTimer = t
+    }
+
+    func quitGame() {
+        guard game.active else { return }
+        game.stop()
+        gameTimer?.invalidate()
+        gameTimer = nil
+        needsDisplay = true
+    }
+
+    override func touchesBegan(with event: NSEvent) {
+        if game.active { game.press(width: bounds.width) }
+    }
+    override func touchesEnded(with event: NSEvent) {
+        if game.active { game.release() }
+    }
+    override func touchesCancelled(with event: NSEvent) {
+        if game.active { game.release() }
     }
 
     /// Effort slider: follow the finger; the level is chosen (not sent) when it lets go.
@@ -665,6 +710,7 @@ final class MascotView: NSView {
     private func pickerHit(_ p: CGPoint) -> String? { pickerHits.first { $0.1.contains(p) }?.0 }
 
     @objc private func tapped(_ g: NSClickGestureRecognizer) {
+        if game.active { swallowTap = false; return }  // in the game, touches jump (touchesBegan)
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
         if compact { onTap?(); return }
         let p = g.location(in: self)
@@ -709,6 +755,10 @@ final class MascotView: NSView {
 
     @objc private func held(_ g: NSPressGestureRecognizer) {
         guard g.state == .began else { return }
+        if game.active {   // after a crash, hold to quit; while running, a resting finger is just a jump
+            if game.phase == .over { quitGame() }
+            return
+        }
         swallowTap = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
         if compact { onLongPress?(); return }
@@ -731,6 +781,14 @@ final class MascotView: NSView {
             return
         }
         onLongPress?()   // hold Clawd: the overview of running chats
+        // Keep holding, 5 seconds in all: the game.
+        holdToken += 1
+        let token = holdToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.55) { [weak self] in
+            guard let self, self.holdToken == token, !self.game.active,
+                  let h = self.holdRecognizer, h.state == .began || h.state == .changed else { return }
+            self.startGame()
+        }
     }
 
     /// Clawd dresses for the model (crown for Opus, beret for Sonnet, sprout for Haiku, wizard hat for Fable).
@@ -742,6 +800,10 @@ final class MascotView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let now = CACurrentMediaTime()
+        if game.active, !compact {
+            game.draw(c, bounds: bounds, now: now)
+            return
+        }
         if showingOverview {
             overviewHits = SessionsRenderer.draw(c, bounds: bounds, items: model.chats(), now: now)
             return
@@ -980,6 +1042,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func frame() {
         model.tick()
+        // Claude needs you: the game makes room for the question at once.
+        if fullView.game.active, model.mood == .waiting || model.currentAsk != nil { fullView.quitGame() }
         fullView.tickClose()
         checkScreenshot()
         fullView.needsDisplay = true
@@ -1174,6 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// Folding a full-width bar away can leave the Touch Bar blank with no way back, so put Clawd
     /// back into the Control Strip every time (tap him there to bring the bar back).
     @objc func hideBar() {
+        fullView.quitGame()
         PrivateTouchBar.minimize(bar)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else { return }
@@ -1295,6 +1360,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
 // `TouchbarClaude --version` style CLI flags are not needed; just run the app.
 // `TouchbarClaude --render <folder>`: draw every state into PNGs (README pictures), then quit.
+if let i = CommandLine.arguments.firstIndex(of: "--render-game"), i + 1 < CommandLine.arguments.count {
+    DocRenderer.runGameFrames(outDir: CommandLine.arguments[i + 1])
+    exit(0)
+}
 if CommandLine.arguments.contains("--usage") {   // the plan usage the bar would show (for checking)
     let (s, _) = PlanUsage.fetch()
     if let s {
