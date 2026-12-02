@@ -267,6 +267,12 @@ final class StatusModel {
         return (b?.model ?? "", b?.project ?? "")
     }
 
+    /// The chat's transcript file (from the hook's notes), if known.
+    func transcriptPath(_ sid: String) -> String? {
+        let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
+        return (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     func detailInfo() -> (SessionDetails?, Limits?) {
         let now = CACurrentMediaTime()
         let sid = focusSession?.id
@@ -1105,56 +1111,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if model.chats().count >= 2 { fullView.openOverview() } else { fullView.detailsUntil = CACurrentMediaTime() + 15 }
     }
 
-    /// Commands go out in batches, one per close of the details. The chat's app is brought to the front once,
-    /// then they're typed one after another. If something isn't right (another chat in front, a draft in the
-    /// message box, a question waiting), the rest is dropped: a later command never lands without the one
-    /// it depends on.
-    private var batches: [(cmds: [String], sid: String)] = []
-    private var sending = false
+    // MARK: Commands go into Claude's message box; you send them
+    //
+    // The bar puts the command in the message box and stops there: you read it and press Return yourself.
+    // With several (a model, then an effort), the next one comes once you've sent the one before: the bar sees it
+    // in the chat's transcript ("<command-name>/model…"). Without Accessibility the bar can't type at all; then the
+    // command goes on the clipboard and you paste it (⌘V).
+    private var queue: (sid: String, cmds: [String])?
+    private var watch: (cmd: String, file: String?, offset: UInt64, since: Double)?
+    private var watchTimer: Timer?
+
     func sendCommands(_ commands: [String], for sid: String) {
-        batches.append((commands, sid))
-        pumpBatches()
+        guard !commands.isEmpty else { return }
+        if watch != nil, queue?.sid == sid {
+            // One is still waiting in the box: the new choice comes after it, instead of being typed onto it.
+            queue = (sid, [queue!.cmds.first!] + commands)
+            model.show("Send the one in the box first", for: 5)
+            return
+        }
+        queue = (sid, commands)
+        insertNext()
     }
-    private func pumpBatches() {
-        guard !sending, !batches.isEmpty else { return }
-        sending = true
-        let b = batches.removeFirst()
-        whenIdle(b.sid) { [weak self] ok in
+
+    private func insertNext() {
+        stopWatching()
+        guard let q = queue, let cmd = q.cmds.first else { queue = nil; return }
+        let more = q.cmds.count - 1
+        guard model.asks.isEmpty, model.waiting.isEmpty else {
+            NSSound.beep()
+            model.show("Answer Claude's question first")
+            queue = nil
+            return
+        }
+        guard KeyTyper.trusted else {
+            // No permission to type: clipboard, and bring the chat forward to paste into.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(cmd, forType: .string)
+            model.focusApp(for: q.sid)?.activate(options: [.activateAllWindows])
+            model.show("Copied \(Self.shortName(cmd)) · paste with ⌘V, then Return", for: 10)
+            CommandLog.add("copied (no Accessibility, paste with Cmd+V): \(cmd)")
+            startWatching(cmd, sid: q.sid)
+            return
+        }
+        prepareToType(for: q.sid) { [weak self] front in
             guard let self else { return }
-            guard ok else { self.batches.removeAll(); self.sending = false; return }
-            self.prepareToType(for: b.sid) { front in
-                guard let front else { self.batches.removeAll(); self.sending = false; return }
-                self.typeBatch(b.cmds, sid: b.sid, into: front) { self.sending = false; self.pumpBatches() }
+            guard let front else { self.queue = nil; return }
+            // Never add to a draft: the command would become part of a message.
+            if let draft = KeyTyper.focusedText(of: front), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                NSSound.beep()
+                self.model.show("Message box isn't empty, nothing added", for: 5)
+                CommandLog.add("not added (message box not empty): \(cmd)")
+                self.queue = nil
+                return
             }
+            KeyTyper.afterModifiersUp { KeyTyper.type(cmd, pressReturn: false) }
+            self.model.show(more > 0 ? "Press Return to send · \(more) more after it" : "Press Return to send \(Self.shortName(cmd))", for: 8)
+            CommandLog.add("added to the message box (you send it): \(cmd)")
+            self.startWatching(cmd, sid: q.sid)
         }
     }
 
-    /// While the chat is still working, wait (up to 20 min): a command typed mid-answer would only queue up
-    /// behind it, or interrupt it.
-    private func whenIdle(_ sid: String, waited: Double = 0, _ go: @escaping (Bool) -> Void) {
-        let busy = model.sessions.first { $0.id == sid }.map { StatusModel.mood(of: $0) == .working } ?? false
-        if !busy { return go(true) }
-        if waited == 0 { model.show("Sends when Claude is done", for: 4) }
-        if waited > 20 * 60 { model.show("Claude is still working, nothing sent", for: 5); return go(false) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.whenIdle(sid, waited: waited + 1.5, go) }
+    /// Watches the chat's transcript for the command having run (you pressed Return), then adds the next one.
+    /// Gives up after 3 minutes.
+    private func startWatching(_ cmd: String, sid: String) {
+        let file = model.transcriptPath(sid)
+        let size = file.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? UInt64 } ?? 0
+        watch = (cmd, file, size, CACurrentMediaTime())
+        watchTimer?.invalidate()
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.checkSent() }
+        RunLoop.main.add(t, forMode: .common)
+        watchTimer = t
+    }
+
+    private func stopWatching() {
+        watchTimer?.invalidate()
+        watchTimer = nil
+        watch = nil
+    }
+
+    private func checkSent() {
+        guard let w = watch, let q = queue else { return stopWatching() }
+        if CACurrentMediaTime() - w.since > 180 {
+            if q.cmds.count > 1 { model.show("Not sent, the rest dropped", for: 4) }
+            CommandLog.add("not sent within 3 min: \(w.cmd)")
+            queue = nil
+            return stopWatching()
+        }
+        guard let file = w.file, let fh = FileHandle(forReadingAtPath: file) else { return }
+        defer { try? fh.close() }
+        let end = (try? fh.seekToEnd()) ?? 0
+        guard end > w.offset else { return }
+        try? fh.seek(toOffset: w.offset)
+        let added = String(decoding: (try? fh.read(upToCount: Int(min(end - w.offset, 2_000_000)))) ?? Data(), as: UTF8.self)
+        let name = w.cmd.split(separator: " ").first.map(String.init) ?? w.cmd   // "/model"
+        guard added.contains("<command-name>\(name)</command-name>") else { return }
+        CommandLog.add("sent by you: \(w.cmd)")
+        remember(w.cmd, for: q.sid)
+        stopWatching()
+        queue = (q.sid, Array(q.cmds.dropFirst()))
+        if queue!.cmds.isEmpty { queue = nil; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.insertNext() }
     }
 
     private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Touchbar Claude"
 
-    /// Checks it's safe, brings the chat's app to the front, and hands it over; nil (after saying why) if not.
+    /// Brings the chat's app to the front and checks it's that chat; nil (after saying why) if not.
     private func prepareToType(for sid: String, _ done: @escaping (NSRunningApplication?) -> Void) {
-        guard KeyTyper.trusted else {
-            CommandLog.add("not sent: Accessibility not allowed")
-            KeyTyper.askForPermission()
-            Self.openAccessibilitySettings()
-            model.show("Allow \(Self.appName) in Accessibility first", for: 6)
-            return done(nil)
-        }
-        guard model.asks.isEmpty, model.waiting.isEmpty else {
-            NSSound.beep()
-            model.show("Answer Claude's question first")
-            return done(nil)
-        }
         // Only ever type into Claude, a terminal or an editor.
         let owner = model.focusApp(for: sid).flatMap { ClaudeApps.isClaudeApp($0.bundleIdentifier) ? $0 : nil }
         if let owner, NSWorkspace.shared.frontmostApplication?.processIdentifier != owner.processIdentifier {
@@ -1185,49 +1247,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(f) }; return }
         if tries >= 10 { return done(nil) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.waitForFront(owner, tries: tries + 1, done) }
-    }
-
-    /// Types the commands one by one, each with Return, checking before each that it's still safe.
-    private func typeBatch(_ cmds: [String], sid: String, into front: NSRunningApplication, _ done: @escaping () -> Void) {
-        guard let cmd = cmds.first else { return done() }
-        func stop(_ why: String) {
-            NSSound.beep()
-            model.show(why, for: 5)
-            batches.removeAll()
-            done()
-        }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else {
-            return stop("Claude isn't in front anymore, nothing more sent")
-        }
-        guard model.asks.isEmpty, model.waiting.isEmpty else { return stop("Answer Claude's question first") }
-        // Never type after a draft: the command would be sent as part of a message.
-        if let draft = KeyTyper.focusedText(of: front), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return stop("Message box isn't empty, nothing sent")
-        }
-        // Each command must go out on its own. In the Claude app a Return can be taken by the slash-command menu
-        // instead of sending, and the next command was then glued on ("/model fable /fast on" → "Unknown model").
-        // So after Return the bar looks at the message box: anything left → Return once more; still there → stop.
-        // Where the box can't be read, the second Return goes anyway (an empty box ignores it).
-        KeyTyper.afterModifiersUp {
-            KeyTyper.type(cmd, pressReturn: true)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
-                guard let self else { return }
-                let left = KeyTyper.focusedText(of: front)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let again = left.map { !$0.isEmpty } ?? true
-                if again { KeyTyper.pressReturn() }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                    let still = KeyTyper.focusedText(of: front)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let state = { (t: String?) in t == nil ? "unknown" : t!.isEmpty ? "empty" : "not empty" }
-                    CommandLog.add("\(cmd)  box after Return: \(state(left))\(again ? ", after 2nd Return: \(state(still))" : "")")
-                    if let still, !still.isEmpty { return stop("Couldn't send \(Self.shortName(cmd)), stopped") }
-                    self.model.show("Sent \(Self.shortName(cmd))")
-                    self.remember(cmd, for: sid)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                        self.typeBatch(Array(cmds.dropFirst()), sid: sid, into: front, done)
-                    }
-                }
-            }
-        }
     }
 
     /// "/model claude-fable-5-2" → "/model Fable 5.2" for the toast.

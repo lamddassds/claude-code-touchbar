@@ -29,7 +29,7 @@ git clone https://github.com/lamddassds/claude-code-touchbar.git && cd claude-co
 - 👀 **Glance, don't switch.** Thinking, editing, running a command, done: it's on the bar while you read something else.
 - ✋ **Answer Claude with one finger.** *Needs you · Bash · npm test* → big **Deny** and **Allow** buttons in the middle of the bar.
 - 📊 **See your limits.** 5-hour, weekly and per-model usage as small pixel meters right on the bar, the same numbers `/usage` shows.
-- ⚡ **Steer the chat.** Tap *Context* for context and usage with a **Compact** button, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**, with a **FAST** switch right beside it. **Back** sends your choice.
+- ⚡ **Steer the chat.** Tap *Context* for context and usage with a **Compact** button, tap *Model* to preview Haiku / Sonnet / Opus / Fable, hold it for an effort slider up to **ultracode**, with a **FAST** switch right beside it. **Back** puts your choice in Claude's message box; you press Return.
 - 👑 **Dressed for the model.** A crown for Opus, a beret for Sonnet, a sprout for Haiku, a wizard hat for Fable.
 - 🎵 **The bar you actually use.** Song, ⏮ ⏯ ⏭, brightness and volume, drawn in Clawd's pixel style.
 - 🪶 **Tiny.** Native Swift, under 20 MB of memory, no Electron. The only thing it ever asks the internet is your plan usage, from Anthropic.
@@ -118,10 +118,11 @@ the model has xhigh effort, read from the model list Claude Code keeps on your M
 <img src="docs/gallery/effort-sonnet.png" alt="Sonnet 5.5 (beret): effort slider up to ultracode, no FAST switch" width="100%">
 
 Nothing is sent while you choose: model, effort and FAST are collected (a small orange dot marks each change, Clawd already
-wears the new hat) and go out **together, once, when you tap Back** (or close the details with a tap beside them), only what really
-changed. If they just time out, nothing is sent. **‹ Back** returns to the details.
+wears the new hat). **Back** (or a tap beside the details) puts the command in Claude's message box, **you press Return**.
+Several changes come one after another: the next one appears once you've sent the one before. Only what really changed;
+if the details just time out, nothing is added.
 A model that can't do fast mode or ultracode gets them switched off first, so Claude never answers *unsupported model*.
-They only go to the chat you opened the details for: if another chat is open in Claude by then, nothing is typed.
+They only go to the chat you opened the details for: if another chat is open in Claude by then, nothing is added.
 
 #### Several chats
 
@@ -137,8 +138,8 @@ Tap one and the bar shows that chat.
 **The details stay calm**: no switches there. Ultracode shows in the MODEL label (its letters flowing), fast mode as a small gold bolt after the model's name
 <img src="docs/gallery/details-ultra.png" alt="MODEL · ULTRACODE in flowing colours, Opus 5.5 with a gold bolt, context and project" width="100%">
 
-**Compact** (on the usage screen): `/compact`, and the bar confirms it
-<img src="docs/gallery/sent-compact.png" alt="Ready, Sent /compact" width="100%">
+**Compact** (on the usage screen): `/compact` in the message box, ready for your Return
+<img src="docs/gallery/sent-compact.png" alt="Ready, Press Return to send /compact" width="100%">
 
 #### Music, brightness, volume
 
@@ -169,12 +170,12 @@ Tap one and the bar shows that chat.
 | **Hold the black bar 2 s** (or Clawd 5 s) | A little game: tap to jump over the cacti, hold to quit after a crash |
 | **Details → tap Clawd** | Jump to the Claude window (desktop app, Terminal, iTerm, VS Code…) |
 | **Tap the usage meter** | Context and plan usage, big, with a Compact button |
-| **Details → tap Context** | The same usage screen. **Compact** there sends `/compact` |
+| **Details → tap Context** | The same usage screen. **Compact** there puts `/compact` in the message box |
 | **Details → tap Model** | Model picker: Haiku, Sonnet, Opus, Fable (small to big, with the newest version Claude knows); tap one to preview it |
 | **Details → hold Model** | Effort slider: low, medium, high, xhigh, max, ultracode, and FAST beside it (holding a model in the picker opens it too) |
 | **Effort screen → tap FAST** | Fast mode on / off (`/fast on`, `/fast off`), only on models that have it |
 | **Tap beside the details** | Close them and send what you changed. If they just time out, nothing is sent |
-| **‹ Back** | Sends what you chose right away (model, effort, FAST). Nothing chosen: back to the details |
+| **‹ Back** | Puts what you chose in the message box (model, then effort, then FAST: each after you sent the one before). Nothing chosen: back to the details |
 | **Deny** (grey) | Tap: Claude gets a no |
 | **Allow** (orange) | Hold until the light band has filled it (0.6 s). A quick brush never approves anything |
 | **Slide on ☀ or 🔊** | Set brightness or volume, like a trackpad: no jump where your finger lands |
@@ -205,13 +206,12 @@ macOS doesn't let other apps press the buttons of its security prompts, so those
 
 Open the details (tap the words), then tap **Context** for the usage screen and its **Compact** button, tap **Model** to choose a model, or hold
 **Model** for the effort slider (up to `ultracode`) with the **FAST** switch beside it (shown only for models that have fast mode).
-Everything you change goes out together when you tap **Back** or close the details (a tap beside them). Touchbar Claude types the commands into that chat (the desktop
-app, or a terminal / editor running Claude Code) and presses Return, exactly as if you typed it. It stops instead when another chat is
-open, when something is already written in the message box, or when Claude is asking you something. While Claude is
-still working on an answer, it waits until it's done ("Sends when Claude is done"). Each command goes out on its own:
-after Return the bar checks the message box, and if the Claude app's slash menu took the Return, it presses it once more,
-so two commands never end up glued together (that gave *Unknown model*). What it typed and whether it went out is in
-`~/.claude/claudebar/commands.log`.
+When you tap **Back** or close the details (a tap beside them), Touchbar Claude puts the command in that chat's message box
+(the desktop app, or a terminal / editor running Claude Code) and **stops there: you read it and press Return**. With several
+changes, the next one appears once you've sent the one before (the bar sees it in the chat's transcript), so two commands
+never end up glued together (that gave *Unknown model*). It adds nothing when another chat is open, when something is already
+written in the message box, or when Claude is asking you something. Without Accessibility it can't type at all: then the
+command goes on the clipboard and the bar says "paste with ⌘V". What it did is in `~/.claude/claudebar/commands.log`.
 
 - The model list is Haiku, Sonnet, Opus, Fable, each with the newest version Claude knows on your Mac (read from
   the model list Claude Code keeps in `~/.claude/cache/model-catalog` and the models your chats use), and any new model family shows up after Fable by itself.

@@ -138,7 +138,7 @@ enum DocRenderer {
                  game: ClawdRun.demo(width: statusW, score: 487, jump: 12, cacti: [(60, 1), (290, 3)])),
             Shot(name: "game-over", scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""),
                  game: ClawdRun.demo(width: statusW, score: 731, jump: 0, cacti: [(68, 2), (380, 1)], over: true)),
-            Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Sent /compact")),
+            Shot(name: "sent-compact", scene: Scene(mood: .idle, t: 1.6, title: "Ready", subtitle: "Press Return to send /compact")),
             Shot(name: "outfit-opus", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Opus 5.5"), outfit: .opus),
             Shot(name: "outfit-sonnet", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Sonnet 5.5"), outfit: .sonnet),
             Shot(name: "outfit-haiku", scene: Scene(mood: .idle, t: 1.2, title: "Ready", subtitle: "Haiku 5.5"), outfit: .haiku),
